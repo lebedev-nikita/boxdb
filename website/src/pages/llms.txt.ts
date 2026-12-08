@@ -6,7 +6,7 @@ export function GET() {
     "",
     "> Experimental embedded SQLite client with validated logical types, native exact decimals and temporal values, and optional readable YAML storage.",
     "",
-    "Version 0 APIs and BoxDB storage contracts may change. Binary pages and records retain SQLite's standard encoding; native values and indexes require BoxDB's patched engine. JSON is an opaque validated document; SQL JSON/JSONB inspection is disabled.",
+    "Version 0 APIs and BoxDB storage contracts may change. Binary pages and records retain SQLite's standard encoding; native values and indexes require BoxDB's patched engine. JSON is an opaque validated document; SQL can build JSON with json_object, json_array and their aggregates, but JSON/JSONB inspection and editing are disabled.",
     "",
     "## Usage skill",
     "",

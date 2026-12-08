@@ -203,7 +203,7 @@ and ordering run in the engine; NUMERIC is not supported. UUID and temporal valu
 return canonical strings: INSTANT uses UTC, TIME has no date or time zone,
 DATETIME has no time zone, and temporal
 strings preserve microsecond precision. JSON and arrays remain opaque strings;
-SQL JSON processing is disabled. Blobs are `Buffer` values. See the
+SQL can build JSON documents but cannot read or edit them. Blobs are `Buffer` values. See the
 [native decimal guide](../../docs/native-decimal.md) and
 [temporal types](../../docs/temporal.md).
 

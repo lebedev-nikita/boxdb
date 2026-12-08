@@ -49,7 +49,9 @@ Validate query rows and convert bigint explicitly when serializing JSON.
 
 No. JSON is a validated opaque document. Parse and serialize it in application
 code. Use typed columns and related tables for fields you query. SQL JSON/JSONB
-functions, operators and virtual tables are disabled.
+functions, operators and virtual tables that read or edit documents are disabled.
+SQL can [build JSON](sql.md#build-json-in-queries) from columns, for example to
+return a row with its related rows.
 
 ## Should I put my application database in Git?
 

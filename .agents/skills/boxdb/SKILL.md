@@ -112,8 +112,13 @@ BoxDB so logical metadata stays consistent.
 - Use typed columns and related tables by default. Do not create JSON columns
   unless the developer explicitly requests them. JSON is an opaque validated
   document: serialize and parse in the client.
-  JSONB, SQL JSON/JSONB functions, document operators and JSON virtual tables
-  are unavailable.
+  SQL can build documents with `json_object`, `json_array`,
+  `json_group_array`, `json_group_object`, `json` and `json_quote`; wrap JSON
+  and typed array columns in `json(column)` to nest them as documents. DECIMAL
+  values become strings and BOOLEAN values `0`/`1`. JSONB, `->`, `->>`,
+  `json_extract` and other functions that read or edit documents are
+  unavailable. See
+  [Build JSON in queries](https://github.com/lebedev-nikita/boxdb/blob/main/docs/sql.md#build-json-in-queries).
 - For exact amounts, bind decimal strings and use `CAST('0.1' AS DECIMAL)` in
   expressions; casting the REAL literal `0.1` preserves its binary approximation.
   Read

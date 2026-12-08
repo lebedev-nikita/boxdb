@@ -61,4 +61,5 @@ schema generation. `time("opens")` declares a TIME column, using values such as
 
 `json` serializes and parses complete documents in the client. `$type<T>()`
 describes the application type; it does not validate that shape at runtime.
-SQL NULL remains `null`. JSON/JSONB SQL inspection and editing are unsupported.
+SQL NULL remains `null`. SQL can build JSON, but JSON/JSONB inspection and
+editing are unsupported.

@@ -145,8 +145,9 @@ UUID uses a 16-byte payload and canonical lowercase text at public interfaces.
 See [native decimals](native-decimal.md) and [temporal types](temporal.md).
 
 `CAST` supports the native types and explicit text views. Other extended logical
-casts remain unsupported. JSON is opaque validated text; SQL JSON/JSONB
-processing functions and operators are disabled.
+casts remain unsupported. JSON is opaque validated text. SQL can
+[build JSON documents](sql.md#build-json-in-queries); functions and operators that
+read or edit them are disabled.
 
 TEMP validators are specific to the BoxDB connection. An external SQLite writer
 can bypass additional Rust validators for other extended types. Native schemas

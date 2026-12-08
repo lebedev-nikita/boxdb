@@ -210,7 +210,7 @@ where
 ))]
 impl ValueRef<'_> {
     /// A storage cell: native values keep their type tag, as column reads do.
-    #[cfg(feature = "preupdate_hook")]
+    #[cfg(any(feature = "functions", feature = "preupdate_hook"))]
     pub(crate) unsafe fn from_storage_value(value: *mut crate::ffi::sqlite3_value) -> Self {
         use crate::ffi;
         use std::slice::from_raw_parts;
