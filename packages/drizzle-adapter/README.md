@@ -7,6 +7,10 @@ An asynchronous SQLite driver for Drizzle 0.45.x. Install `@boxdb/client`,
 npm install @boxdb/client @boxdb/drizzle-adapter drizzle-orm
 ```
 
+The package ships the `boxdb-drizzle` agent skill for
+[`skills sync`](https://github.com/vercel-labs/skills); see the
+[client guide](../typescript/README.md#install).
+
 ```ts
 import { BoxDB } from "@boxdb/client";
 import { createDrizzleDatabase, migrate } from "@boxdb/drizzle-adapter";

@@ -18,6 +18,16 @@ installation needs no Rust compiler, install scripts or extra downloads.
 Alpine/musl, Windows, Intel macOS and 32-bit ARM are not supported by this npm
 release. This client does not run in browsers.
 
+The package ships the `boxdb` agent skill in `skills/boxdb`, and each adapter
+package ships a skill for its adapter, such as `boxdb-drizzle`.
+[`skills sync`](https://github.com/vercel-labs/skills) links the skills of
+installed packages into `.agents/skills` and keeps them at the installed version:
+
+```sh
+npm install -D skills
+npx skills sync -y
+```
+
 ## Build from source
 
 Requires Node.js 22.18+, Bun, Rust, native build tools and libclang; see the

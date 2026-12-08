@@ -6,6 +6,10 @@ Install `@boxdb/client`, `@boxdb/db0-adapter`, and `db0` 0.4.x.
 npm install @boxdb/client @boxdb/db0-adapter db0
 ```
 
+The package ships the `boxdb-db0` agent skill for
+[`skills sync`](https://github.com/vercel-labs/skills); see the
+[client guide](../typescript/README.md#install).
+
 ```ts
 import { BoxDB } from "@boxdb/client";
 import { db0Connector } from "@boxdb/db0-adapter";

@@ -6,6 +6,10 @@ Install `@boxdb/client`, `@boxdb/effect-adapter`, and `effect` 4.1+.
 npm install @boxdb/client @boxdb/effect-adapter effect
 ```
 
+The package ships the `boxdb-effect` agent skill for
+[`skills sync`](https://github.com/vercel-labs/skills); see the
+[client guide](../typescript/README.md#install).
+
 ```ts
 import { BoxDB } from "@boxdb/client";
 import { layer } from "@boxdb/effect-adapter";
