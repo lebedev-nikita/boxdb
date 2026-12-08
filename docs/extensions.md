@@ -93,5 +93,6 @@ The file format remains ordinary SQLite. External SQLite connections need the
 same modules, functions or collations when accessing schema objects that use
 them. For example, an index on `text_lower(name)` requires that function, and a
 table declaring `COLLATE text_nocase` requires that collation. Native values and their indexes require BoxDB's patched engine. JSON columns
-validate complete documents; JSON1/JSONB SQL functions, operators and virtual
-tables are disabled.
+validate complete documents. BoxDB's own SQL functions
+[build JSON](sql.md#build-json-in-queries); SQLite's JSON1/JSONB inspection
+functions, operators and virtual tables are disabled.

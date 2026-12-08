@@ -48,7 +48,8 @@ particular version.
   memory when opened, has a 256 MiB file limit, allows one writer and appends one
   line per commit; VACUUM compacts the history. Virtual tables require binary or memory storage.
 - **JSON is opaque.** Complete documents are validated and processed in your
-  application. SQL JSON/JSONB functions, operators and virtual tables are disabled.
+  application. SQL can [build documents](sql.md#build-json-in-queries), but JSON
+  functions, operators and virtual tables that read or edit them are disabled.
 - **Results are materialized.** Keep result sets bounded; the TypeScript API has
   no streaming or explicit prepared-statement interface.
 

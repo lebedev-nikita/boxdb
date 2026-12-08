@@ -18,6 +18,16 @@ installation needs no Rust compiler, install scripts or extra downloads.
 Alpine/musl, Windows, Intel macOS and 32-bit ARM are not supported by this npm
 release. This client does not run in browsers.
 
+The package ships the `boxdb` agent skill in `skills/boxdb`, and each adapter
+package ships a skill for its adapter, such as `boxdb-drizzle`.
+[`skills sync`](https://github.com/vercel-labs/skills) links the skills of
+installed packages into `.agents/skills` and keeps them at the installed version:
+
+```sh
+npm install -D skills
+npx skills sync -y
+```
+
 ## Build from source
 
 Requires Node.js 22.18+, Bun, Rust, native build tools and libclang; see the
@@ -203,7 +213,7 @@ and ordering run in the engine; NUMERIC is not supported. UUID and temporal valu
 return canonical strings: INSTANT uses UTC, TIME has no date or time zone,
 DATETIME has no time zone, and temporal
 strings preserve microsecond precision. JSON and arrays remain opaque strings;
-SQL JSON processing is disabled. Blobs are `Buffer` values. See the
+SQL can build JSON documents but cannot read or edit them. Blobs are `Buffer` values. See the
 [native decimal guide](../../docs/native-decimal.md) and
 [temporal types](../../docs/temporal.md).
 

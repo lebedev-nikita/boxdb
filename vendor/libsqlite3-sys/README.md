@@ -11,7 +11,8 @@ SQLite extensions link to this engine.
 `boxdb_native.inc` dispatches casts, operators, comparisons, SQL functions and value views.
 `src/temporal.rs` implements calendar arithmetic and exact interval scaling.
 `src/temporal_functions.rs` implements extract, make_interval, age and date_trunc.
-SQLite JSON1/JSONB is omitted at compile time; BoxDB validates opaque JSON in Rust.
+SQLite JSON1/JSONB is omitted at compile time; BoxDB validates opaque JSON and
+implements the JSON construction functions in Rust.
 
 ## Adding a native type
 

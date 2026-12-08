@@ -2,18 +2,21 @@ import {
   chmodSync,
   copyFileSync,
   cpSync,
+  existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { releasePackages, requiredPlatforms } from "./release.js";
 
 const root = resolve(import.meta.dirname, "../..");
 const output = join(root, "target/npm");
+const repository = "https://github.com/lebedev-nikita/boxdb";
 const platforms = process.argv.includes("--local")
   ? [`${process.platform}-${process.arch}`]
   : requiredPlatforms;
@@ -62,9 +65,22 @@ for (const { directory: source, name: packageName, binary } of releasePackages) 
     throw new Error(`Unexpected ${name} package name/version`);
   delete manifest.devDependencies;
   delete manifest.scripts;
-  manifest.files = binary
-    ? ["dist", "native", "README.md", "LICENSE", "licenses"]
-    : ["dist", "README.md", "LICENSE"];
+  // Packages ship agent skills for `skills sync`: the client carries the core
+  // BoxDB skill, and each adapter its own. A name shipped twice would be skipped.
+  const skills =
+    name === "client"
+      ? [join(root, ".agents/skills/boxdb")]
+      : existsSync(join(root, source, "skills"))
+        ? readdirSync(join(root, source, "skills")).map((skill) =>
+            join(root, source, "skills", skill),
+          )
+        : [];
+  manifest.files = [
+    ...(binary
+      ? ["dist", "native", "README.md", "LICENSE", "licenses"]
+      : ["dist", "README.md", "LICENSE"]),
+    ...(skills.length ? ["skills"] : []),
+  ];
   writeFileSync(join(stage, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
   cpSync(join(root, source, "dist"), join(stage, "dist"), { recursive: true });
   // The published package has one license directory shared by its JS and native code.
@@ -72,6 +88,19 @@ for (const { directory: source, name: packageName, binary } of releasePackages) 
   rmSync(join(stage, "dist/LICENSE"), { force: true });
   for (const file of ["README.md"]) copyFileSync(join(root, source, file), join(stage, file));
   copyFileSync(join(root, "LICENSE"), join(stage, "LICENSE"));
+  for (const skill of skills) {
+    const target = join(stage, "skills", basename(skill));
+    cpSync(skill, target, { recursive: true });
+    // Point repository links at this release rather than the moving main branch.
+    const file = join(target, "SKILL.md");
+    writeFileSync(
+      file,
+      readFileSync(file, "utf8").replaceAll(
+        `${repository}/blob/main/`,
+        `${repository}/blob/v${version}/`,
+      ),
+    );
+  }
   if (binary) {
     mkdirSync(join(stage, "licenses"));
     for (const [path, filename] of [

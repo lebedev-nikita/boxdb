@@ -57,12 +57,14 @@ These rules decide where a change belongs.
   then implement the change. Documentation does not require TDD. Package publishing
   scripts are exempt from automated tests.
 - Keep SQLite's standard binary page and record encoding. JSON remains an opaque
-  validated document; SQL JSON/JSONB processing is out of scope.
+  validated document; SQL builds documents but JSON/JSONB inspection and
+  editing are out of scope.
 - Version 0 does not require backward compatibility. Update affected APIs,
   callers and contracts directly.
-- Update the relevant user guide and [.agents/skills/boxdb/SKILL.md](.agents/skills/boxdb/SKILL.md)
-  when public behavior changes. Documentation lives in repository Markdown and is
-  published on the site from those same files.
+- Update the relevant user guide and the usage skill when public behavior
+  changes: [.agents/skills/boxdb/SKILL.md](.agents/skills/boxdb/SKILL.md) for the
+  core, or the adapter's `packages/*/skills/*/SKILL.md`. Documentation lives in
+  repository Markdown and is published on the site from those same files.
 - Explain the problem, resulting behavior and checks in your pull request. Keep
   unrelated cleanup separate.
 

@@ -1,6 +1,6 @@
 ---
 name: boxdb
-description: Use BoxDB from Rust, TypeScript, Go or the CLI, including Drizzle, Better Auth, db0, Effect SQL, file diagnostics and recovery. Read the matching client guide before writing application queries, transactions, schemas or migrations. Covers application usage rather than BoxDB engine development.
+description: Use BoxDB from TypeScript, Go, Rust or the CLI. Read before writing BoxDB schemas, queries, transactions or migrations, and to diagnose or recover BoxDB files. Covers application usage rather than BoxDB engine development.
 ---
 
 # Use BoxDB
@@ -21,9 +21,9 @@ The same guides are published at https://lebedev-nikita.github.io/boxdb/.
 
 ## Choose the client guide
 
-The links point to the BoxDB repository. When a BoxDB checkout is available,
-read the same paths locally so the documentation matches the code being used.
-Read only the guides relevant to the task.
+The links point to the BoxDB repository at this skill's version. When a BoxDB
+checkout is available, read the same paths locally. Read only the guides
+relevant to the task.
 
 - TypeScript on Node.js or Bun: [packages/typescript/README.md](https://github.com/lebedev-nikita/boxdb/blob/main/packages/typescript/README.md).
   Use this for installation, bound queries, transaction handles, cancellation,
@@ -39,16 +39,10 @@ Read only the guides relevant to the task.
   Install with `brew install lebedev-nikita/tap/boxdb` for a standalone CLI
   without Node.js, or `npm install -g @boxdb/cli` for the npm distribution.
   Use `boxdb --help` for options and `.help` inside the interactive shell.
-- Drizzle: [packages/drizzle-adapter/README.md](https://github.com/lebedev-nikita/boxdb/blob/main/packages/drizzle-adapter/README.md).
-  Use the BoxDB adapter, its extended column builders and its migration helper.
-- Better Auth: [packages/better-auth-adapter/README.md](https://github.com/lebedev-nikita/boxdb/blob/main/packages/better-auth-adapter/README.md).
-  Use the direct adapter; schema generation creates an initial schema rather
-  than upgrading an existing one.
-- db0: [packages/db0-adapter/README.md](https://github.com/lebedev-nikita/boxdb/blob/main/packages/db0-adapter/README.md).
-  Pass a BoxDB database or transaction handle; the connector borrows it.
-- Effect SQL: [packages/effect-adapter/README.md](https://github.com/lebedev-nikita/boxdb/blob/main/packages/effect-adapter/README.md).
-  Provide `layer({ client })` and use `SqlClient`; set transaction options through
-  `TransactionOptions`, not `BEGIN` SQL. The layer borrows the client.
+- Drizzle, Better Auth, db0 and Effect SQL: each adapter package ships its own
+  skill, `boxdb-drizzle`, `boxdb-better-auth`, `boxdb-db0` or `boxdb-effect`,
+  covering what the adapter adds to this one. Read it alongside this skill;
+  without it, read the adapter's README in `node_modules/@boxdb/<adapter>/`.
 
 ## Apply BoxDB contracts
 
@@ -112,8 +106,13 @@ BoxDB so logical metadata stays consistent.
 - Use typed columns and related tables by default. Do not create JSON columns
   unless the developer explicitly requests them. JSON is an opaque validated
   document: serialize and parse in the client.
-  JSONB, SQL JSON/JSONB functions, document operators and JSON virtual tables
-  are unavailable.
+  SQL can build documents with `json_object`, `json_array`,
+  `json_group_array`, `json_group_object`, `json` and `json_quote`; wrap JSON
+  and typed array columns in `json(column)` to nest them as documents. DECIMAL
+  values become strings and BOOLEAN values `0`/`1`. JSONB, `->`, `->>`,
+  `json_extract` and other functions that read or edit documents are
+  unavailable. See
+  [Build JSON in queries](https://github.com/lebedev-nikita/boxdb/blob/main/docs/sql.md#build-json-in-queries).
 - For exact amounts, bind decimal strings and use `CAST('0.1' AS DECIMAL)` in
   expressions; casting the REAL literal `0.1` preserves its binary approximation.
   Read
@@ -127,8 +126,8 @@ BoxDB so logical metadata stays consistent.
   before temporal queries. INSTANT accepts an offset and normalizes to UTC;
   DATETIME has no zone. TIME is a time of day without a date or zone: bind
   `HH:MM:SS` with an optional fraction; results use `HH:MM:SS.ffffff`.
-  Use Rust `Type::Time` / `Value::Time`, Go `boxdb.Time`, Drizzle `time()`,
-  and ordinary strings in TypeScript. Preserve canonical strings for
+  Use Rust `Type::Time` / `Value::Time`, Go `boxdb.Time` and ordinary strings
+  in TypeScript. Preserve canonical strings for
   microsecond precision. TIME supports comparison, indexing and explicit
   casts from DATETIME/INSTANT; temporal arithmetic and functions such as
   `extract` and `date_trunc` do not accept TIME.

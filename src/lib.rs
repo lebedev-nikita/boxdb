@@ -35,6 +35,7 @@ pub mod types;
 pub use types::{Type, Value};
 mod decimal;
 mod extensions;
+mod json;
 mod readable;
 mod schema;
 mod schema_dump;

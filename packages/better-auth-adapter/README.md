@@ -7,6 +7,10 @@ A direct adapter for Better Auth 1.7.x. Install `@boxdb/client`,
 npm install @boxdb/client @boxdb/better-auth-adapter better-auth
 ```
 
+The package ships the `boxdb-better-auth` agent skill for
+[`skills sync`](https://github.com/vercel-labs/skills); see the
+[client guide](../typescript/README.md#install).
+
 ```ts
 import { BoxDB } from "@boxdb/client";
 import { betterAuth } from "better-auth";

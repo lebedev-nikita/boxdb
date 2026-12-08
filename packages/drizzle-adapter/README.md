@@ -7,6 +7,10 @@ An asynchronous SQLite driver for Drizzle 0.45.x. Install `@boxdb/client`,
 npm install @boxdb/client @boxdb/drizzle-adapter drizzle-orm
 ```
 
+The package ships the `boxdb-drizzle` agent skill for
+[`skills sync`](https://github.com/vercel-labs/skills); see the
+[client guide](../typescript/README.md#install).
+
 ```ts
 import { BoxDB } from "@boxdb/client";
 import { createDrizzleDatabase, migrate } from "@boxdb/drizzle-adapter";
@@ -26,6 +30,13 @@ The driver supports relational queries, joins, prepared Drizzle queries,
 `RETURNING`, and atomic `batch`. Drizzle transaction callbacks use BoxDB
 transaction handles internally; nested callbacks use savepoints. You can also
 pass an existing BoxDB transaction to `createDrizzleDatabase`.
+
+Relational queries with `with` load related rows through BoxDB's
+[JSON construction functions](../../docs/sql.md#build-json-in-queries). Related
+rows map like direct reads, with one limit: their integers arrive as JSON numbers
+and become `bigint` only within the safe integer range. A larger integer in a
+related row throws `RangeError`; select such columns directly or with a join.
+Related DECIMAL values are normalized, so `12.50` arrives as `"12.5"`.
 
 Write metadata and integer cells remain bigint. Use `integer().$type<bigint>()`
 for Drizzle integer columns. Boolean columns map to boolean and timestamp
@@ -61,4 +72,5 @@ schema generation. `time("opens")` declares a TIME column, using values such as
 
 `json` serializes and parses complete documents in the client. `$type<T>()`
 describes the application type; it does not validate that shape at runtime.
-SQL NULL remains `null`. JSON/JSONB SQL inspection and editing are unsupported.
+SQL NULL remains `null`. SQL can build JSON, but JSON/JSONB inspection and
+editing are unsupported.

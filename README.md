@@ -59,6 +59,8 @@ Standalone binaries are available in [releases](https://github.com/lebedev-nikit
 For TypeScript integrations, use the [Drizzle](packages/drizzle-adapter/README.md),
 [Better Auth](packages/better-auth-adapter/README.md), [db0](packages/db0-adapter/README.md)
 or [Effect SQL](packages/effect-adapter/README.md) adapter. For AI-assisted projects, use the [BoxDB usage skill](.agents/skills/boxdb/SKILL.md).
+`@boxdb/client` ships it and each adapter ships its own skill for
+`npx skills sync`.
 
 ## Why BoxDB?
 
@@ -75,7 +77,8 @@ or [Effect SQL](packages/effect-adapter/README.md) adapter. For AI-assisted proj
 BoxDB is intended for single-server applications. It has no built-in remote
 server or distributed writes. Readable storage executes in memory, has one writer
 per file and appends one line per transaction; VACUUM compacts the file.
-JSON is a validated opaque document; SQL JSON/JSONB processing is disabled.
+JSON is a validated opaque document: SQL can build documents but cannot read or
+edit them.
 
 Read [the fit and tradeoffs](docs/why-boxdb.md) before adoption. See
 [benchmark methodology](docs/benchmarks.md) to measure your workload.

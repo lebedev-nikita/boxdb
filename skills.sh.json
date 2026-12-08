@@ -1,0 +1,8 @@
+{
+  "paths": [
+    "./packages/drizzle-adapter/skills",
+    "./packages/better-auth-adapter/skills",
+    "./packages/db0-adapter/skills",
+    "./packages/effect-adapter/skills"
+  ]
+}

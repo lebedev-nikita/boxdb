@@ -84,6 +84,45 @@ Do not put SQL quotes around interpolations. Use `db.identifier()` for dynamic
 identifiers and `db.fragment` for composable SQL. Other clients accept positional
 and named bindings; see the matching client guide.
 
+## Build JSON in queries
+
+SQL can assemble JSON documents but cannot read or edit them. BoxDB provides
+SQLite's construction functions with SQLite's names and rules:
+
+| Function | Result |
+| --- | --- |
+| `json_object(label, value, ...)` | Object with members in argument order; labels must be TEXT |
+| `json_array(value, ...)` | Array |
+| `json_group_array(value)` | Aggregate array; `[]` for no rows |
+| `json_group_object(label, value)` | Aggregate object; labels convert to text, NULL labels skip the row, `{}` for no rows |
+| `json(text)` | Validated, minified document that nests as JSON |
+| `json_quote(value)` | One value as JSON |
+
+```sql
+SELECT json_object(
+  'id', u.id,
+  'profile', json(u.profile),
+  'posts', (SELECT json_group_array(json_object('id', p.id, 'price', p.price))
+            FROM posts AS p WHERE p.author_id = u.id)
+) FROM users AS u;
+```
+
+A document from these functions nests as JSON when passed directly to another
+of them, including through a scalar subquery. Stored values, CTEs and subqueries
+in `FROM` lose that mark and nest as strings: wrap JSON and typed array columns
+in `json(column)` to nest their documents.
+
+Values use the typed array encoding. INTEGER, REAL and unsigned values are
+numbers, and non-finite REAL values are errors. DECIMAL values are normalized
+strings, such as `"12.5"`, which keeps them exact. UUID and temporal values are
+canonical strings, and BYTEA is a hex string. BOOLEAN values are `0` or `1`,
+because functions do not know column types; use
+`json(CASE WHEN active THEN 'true' ELSE 'false' END)` for JSON booleans.
+Results are TEXT, and the Rust client returns them as `Value::Text`.
+
+Window forms of the aggregates, JSONB, `->`, `->>`, `json_extract`, `json_set`,
+`json_each` and other functions that inspect or edit documents are unavailable.
+
 ## Differences to watch
 
 - `INT`, `SMALLINT`, `BIGINT`, `FLOAT`, `DOUBLE PRECISION`, `CHARACTER VARYING`
@@ -93,7 +132,8 @@ and named bindings; see the matching client guide.
   `decimal_div` with an explicit scale and rounding mode otherwise.
 - Enum order is text order, not declaration order. To change enum labels, rebuild
   the table in a migration. Named enum types and SQL casts to ENUM are unsupported.
-- JSON is an opaque document. No JSONB, JSON SQL operators or document queries.
+- JSON is an opaque document. SQL can [build documents](#build-json-in-queries)
+  but has no JSONB, JSON operators or document queries.
 - `DOUBLE[]` stores a typed array; sqlite-vec uses its own packed vectors.
 - Reserve `__boxdb_` names and avoid column names ending in `?`, which marks
   nullable fields in YAML schema exports.

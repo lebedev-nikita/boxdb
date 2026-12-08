@@ -10,8 +10,10 @@ Keep SQLite's standard binary page and record encoding.
 Keep JSON as opaque validated documents. SQL JSON/JSONB inspection and editing
 are out of scope.
 
-Keep user documentation and the BoxDB usage skill
-(`.agents/skills/boxdb/SKILL.md`) in sync with public API and behavior changes.
+Keep user documentation and the usage skills in sync with public API and
+behavior changes: the core BoxDB skill (`.agents/skills/boxdb/SKILL.md`) and
+each adapter's skill (`packages/*/skills/*/SKILL.md`). Adapter skills cover only
+what the adapter adds and point to the core skill.
 
 Mechanism over policy: add a core capability only when it cannot be built on
 the public API, and keep application policy in user code or optional packages.

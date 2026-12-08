@@ -164,6 +164,20 @@ impl Context<'_> {
         unsafe { ValueRef::from_value(arg) }
     }
 
+    /// Returns the `idx`th argument as a BoxDB storage cell: native values
+    /// keep their one-byte type tag, as column reads do.
+    ///
+    /// # Failure
+    ///
+    /// Will panic if `idx` is greater than or equal to
+    /// [`self.len()`](Context::len).
+    #[inline]
+    #[must_use]
+    pub fn get_cell(&self, idx: usize) -> ValueRef<'_> {
+        let arg = self.args[idx];
+        unsafe { ValueRef::from_storage_value(arg) }
+    }
+
     /// Returns the `idx`th argument as a `SqlFnArg`.
     /// To be used when the SQL function result is one of its arguments.
     #[inline]
