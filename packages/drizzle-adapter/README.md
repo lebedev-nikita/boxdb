@@ -27,6 +27,13 @@ The driver supports relational queries, joins, prepared Drizzle queries,
 transaction handles internally; nested callbacks use savepoints. You can also
 pass an existing BoxDB transaction to `createDrizzleDatabase`.
 
+Relational queries with `with` load related rows through BoxDB's
+[JSON construction functions](../../docs/sql.md#build-json-in-queries). Related
+rows map like direct reads, with one limit: their integers arrive as JSON numbers
+and become `bigint` only within the safe integer range. A larger integer in a
+related row throws `RangeError`; select such columns directly or with a join.
+Related DECIMAL values are normalized, so `12.50` arrives as `"12.5"`.
+
 Write metadata and integer cells remain bigint. Use `integer().$type<bigint>()`
 for Drizzle integer columns. Boolean columns map to boolean and timestamp
 columns map to Date, without converting unrelated integer cells. Migrations

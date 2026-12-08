@@ -10,6 +10,7 @@ import {
 import {
   BaseSQLiteDatabase,
   SQLiteAsyncDialect,
+  SQLiteInteger,
   SQLiteTimestamp,
   type SQLiteTransactionConfig,
 } from "drizzle-orm/sqlite-core";
@@ -61,19 +62,39 @@ function timestampDecoder<T extends object>(field: T): T {
   });
 }
 
+// Relations arrive as JSON documents, whose integers JSON.parse reads as numbers.
+// Restore the bigint of direct reads, rejecting integers a number cannot hold exactly.
+function nestedIntegerDecoder<T extends object>(field: T): T {
+  if (!is(field, SQLiteInteger)) return field;
+  return new Proxy(field, {
+    get(target, key, receiver) {
+      if (key === "mapFromDriverValue")
+        return (value: number | bigint) => {
+          if (typeof value === "number" && !Number.isSafeInteger(value))
+            throw new RangeError(
+              "Nested relation integer is outside the safe integer range; select it directly",
+            );
+          return target.mapFromDriverValue(typeof value === "number" ? BigInt(value) : value);
+        };
+      return Reflect.get(target, key, receiver);
+    },
+  });
+}
+
 class Dialect extends SQLiteAsyncDialect {
   override buildRelationalQuery(
     ...args: Parameters<SQLiteAsyncDialect["buildRelationalQuery"]>
   ): ReturnType<SQLiteAsyncDialect["buildRelationalQuery"]> {
     const query = super.buildRelationalQuery(...args);
     type Selection = { field: object; isJson: boolean; selection: Selection[] };
-    const visit = (selection: Selection[]) => {
+    const visit = (selection: Selection[], nested: boolean) => {
       for (const item of selection) {
         item.field = timestampDecoder(item.field);
-        if (item.isJson) visit(item.selection);
+        if (nested) item.field = nestedIntegerDecoder(item.field);
+        if (item.isJson) visit(item.selection, true);
       }
     };
-    visit(query.selection);
+    visit(query.selection, false);
     return query;
   }
 }
