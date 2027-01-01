@@ -30,6 +30,7 @@ mod recovery;
 pub use error::{Error, ErrorOperation, OperationOutcome};
 pub use recovery::{RecoveryReport, RejectedDocument};
 pub type Result<T> = std::result::Result<T, Error>;
+pub mod fmt;
 pub mod migrations;
 pub mod types;
 pub use types::{Type, Value};

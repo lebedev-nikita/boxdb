@@ -65,5 +65,37 @@ Use `boxdb check data.db --full` for diagnostics. `boxdb repair data.db repaired
 salvages available data. Both write new destinations. See
 [recovery contracts and limitations](../../docs/recovery.md).
 
+Format SQL scripts and migrations in the canonical BoxDB style (4-space indent,
+100-column target width, uppercase keywords and types, lowercase unquoted
+identifiers and functions, trailing commas, required semicolons):
+
+```sh
+boxdb fmt db/migrations
+boxdb fmt --check db/migrations
+boxdb fmt --stdin --stdin-path db/migrations/001.sql < file.sql
+```
+
+Output is verified to remain token- and comment-equivalent to the input before
+returning, and already-formatted files are left untouched. Do not reformat
+migrations that have already been applied to existing databases, because
+migration tracking verifies each file's SHA-256 checksum.
+
+To format SQL on save in Zed:
+
+```json
+{
+  "languages": {
+    "SQL": {
+      "formatter": {
+        "external": {
+          "command": "boxdb",
+          "arguments": ["fmt", "--stdin", "--stdin-path", "{buffer_path}"]
+        }
+      }
+    }
+  }
+}
+```
+
 See the [BoxDB documentation](https://github.com/lebedev-nikita/boxdb#readme)
 for storage formats, supported types, migrations and language clients.

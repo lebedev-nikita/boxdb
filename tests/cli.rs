@@ -335,3 +335,156 @@ fn interrupting_readable_commit_leaves_a_complete_old_or_new_database() {
         );
     }
 }
+
+fn run_stdin(args: &[&str], input: &str) -> std::process::Output {
+    let mut child = Command::new(BIN)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn fmt_stdin_formats_sql_and_migrations_and_checks_without_stdout() {
+    let input = "-- migrate:up\ncreate table Tasks(ID int64 primary key readonly, Tags text[]);\n-- migrate:down\n";
+    let expected = "-- migrate:up\nCREATE TABLE tasks (\n    id INT64 PRIMARY KEY READONLY,\n    tags TEXT[]\n);\n\n-- migrate:down\n";
+
+    let ok = run_stdin(&["fmt", "--stdin"], input);
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    assert_eq!(String::from_utf8(ok.stdout).unwrap(), expected);
+
+    let check_fail = run_stdin(&["fmt", "--stdin", "--check"], input);
+    assert!(!check_fail.status.success());
+    assert!(check_fail.stdout.is_empty());
+
+    let check_ok = run_stdin(&["fmt", "--stdin", "--check"], expected);
+    assert!(
+        check_ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check_ok.stderr)
+    );
+    assert!(check_ok.stdout.is_empty());
+
+    let bad = run_stdin(
+        &["fmt", "--stdin", "--stdin-path", "db/migrations/001.sql"],
+        "SELECT 'unterminated",
+    );
+    assert!(!bad.status.success());
+    assert!(bad.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert!(stderr.contains("db/migrations/001.sql"), "stderr: {stderr}");
+    assert!(stderr.contains("1:8"), "stderr: {stderr}");
+}
+
+#[test]
+fn fmt_files_and_directories_format_in_place_and_skip_ignored_dirs() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let nested = root.join("migrations");
+    std::fs::create_dir_all(&nested).unwrap();
+    let f1 = root.join("a.sql");
+    let f2 = nested.join("b.sql");
+    let txt = root.join("notes.txt");
+    std::fs::write(&f1, "select ID from Users;").unwrap();
+    std::fs::write(&f2, "create table t(id int64);").unwrap();
+    std::fs::write(&txt, "select ignored;").unwrap();
+
+    for ignored in [".git", "node_modules", "target"] {
+        let dir = root.join(ignored);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("skip.sql"), "select   1").unwrap();
+    }
+
+    let check_before = Command::new(BIN)
+        .args(["fmt", "--check"])
+        .arg(root)
+        .output()
+        .unwrap();
+    assert!(!check_before.status.success());
+    let stderr = String::from_utf8_lossy(&check_before.stderr);
+    assert!(stderr.contains("a.sql"), "stderr: {stderr}");
+    assert!(stderr.contains("b.sql"), "stderr: {stderr}");
+    assert!(!stderr.contains("skip.sql"), "stderr: {stderr}");
+    assert_eq!(
+        std::fs::read_to_string(&f1).unwrap(),
+        "select ID from Users;"
+    );
+
+    let write_out = Command::new(BIN).arg("fmt").arg(root).output().unwrap();
+    assert!(
+        write_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&write_out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&f1).unwrap(),
+        "SELECT id FROM users;\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&f2).unwrap(),
+        "CREATE TABLE t (\n    id INT64\n);\n"
+    );
+    assert_eq!(std::fs::read_to_string(&txt).unwrap(), "select ignored;");
+    for ignored in [".git", "node_modules", "target"] {
+        assert_eq!(
+            std::fs::read_to_string(root.join(ignored).join("skip.sql")).unwrap(),
+            "select   1"
+        );
+    }
+
+    let mtime_before = std::fs::metadata(&f1).unwrap().modified().unwrap();
+    let check_after = Command::new(BIN)
+        .args(["fmt", "--check"])
+        .arg(root)
+        .output()
+        .unwrap();
+    assert!(
+        check_after.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check_after.stderr)
+    );
+    let fmt_again = Command::new(BIN).arg("fmt").arg(&f1).output().unwrap();
+    assert!(fmt_again.status.success());
+    assert_eq!(
+        std::fs::metadata(&f1).unwrap().modified().unwrap(),
+        mtime_before
+    );
+}
+
+#[test]
+fn fmt_preserves_invalid_file_and_rejects_missing_arguments_or_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let bad = temp.path().join("bad.sql");
+    std::fs::write(&bad, "CREATE TABLE t (id INT64").unwrap();
+    let err = Command::new(BIN).arg("fmt").arg(&bad).output().unwrap();
+    assert!(!err.status.success());
+    let stderr = String::from_utf8_lossy(&err.stderr);
+    assert!(stderr.contains("bad.sql"), "stderr: {stderr}");
+    assert_eq!(
+        std::fs::read_to_string(&bad).unwrap(),
+        "CREATE TABLE t (id INT64"
+    );
+
+    let no_args = Command::new(BIN).arg("fmt").output().unwrap();
+    assert!(!no_args.status.success());
+
+    let missing = Command::new(BIN)
+        .arg("fmt")
+        .arg(temp.path().join("nope.sql"))
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+}
