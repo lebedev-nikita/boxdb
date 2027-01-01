@@ -63,6 +63,23 @@ array: status entries have `version`, `name` and `state` (`applied` or `pending`
 up/down entries contain the versions and names changed by that invocation.
 Diagnostics go to stderr. See `boxdb migrate --help` and each command's help.
 
+## Formatting migrations
+
+Format SQL files and migrations with `boxdb fmt`:
+
+```sh
+boxdb fmt db/migrations
+boxdb fmt --check db/migrations
+boxdb fmt --stdin --stdin-path db/migrations/001.sql < file.sql
+```
+
+`boxdb fmt` understands BoxDB syntax (`TEXT[]`, `ENUM(...)[]`, `ARRAY<T>`,
+`READONLY`, and `-- migrate:up` / `-- migrate:down` sections) and checks that
+output remains token- and comment-equivalent to the input. Avoid reformatting
+migrations already applied to existing databases, as checksum verification will
+reject changed files. See the [CLI guide](../packages/cli/README.md) for Zed
+format-on-save configuration.
+
 ## Migrations from application code
 
 All clients use the same Rust migration runner and `__boxdb_migrations` history

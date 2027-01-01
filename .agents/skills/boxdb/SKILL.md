@@ -160,6 +160,11 @@ mkdir -p db
 boxdb schema dump database.yaml --format yaml > db/schema.yaml
 ```
 
+Format new SQL files and migrations with `boxdb fmt` (use `--check` in CI and
+`--stdin --stdin-path {buffer_path}` for editor format-on-save). Do not
+reformat migrations already applied to existing databases, because SHA-256
+checksums are verified.
+
 Read [migrations](https://github.com/lebedev-nikita/boxdb/blob/main/docs/migrations.md)
 for migration commands and schema export details.
 

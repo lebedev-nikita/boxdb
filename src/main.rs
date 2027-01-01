@@ -4,8 +4,9 @@ use boxdb::{
 };
 use clap::{Parser, Subcommand};
 use std::{
-    io::{self, BufRead, IsTerminal, Write},
-    path::PathBuf,
+    fs,
+    io::{self, BufRead, IsTerminal, Read, Write},
+    path::{Path, PathBuf},
 };
 
 #[derive(Parser)]
@@ -77,6 +78,20 @@ enum Command {
         destination: PathBuf,
         #[arg(long, value_enum)]
         format: Format,
+    },
+    /// Format BoxDB SQL files or stdin.
+    Fmt {
+        /// SQL files or directories to format.
+        paths: Vec<PathBuf>,
+        /// Read SQL from stdin and write formatted SQL to stdout.
+        #[arg(long, conflicts_with = "paths")]
+        stdin: bool,
+        /// Virtual path used in diagnostics when reading from --stdin.
+        #[arg(long, requires = "stdin")]
+        stdin_path: Option<PathBuf>,
+        /// Check whether SQL is formatted without modifying files.
+        #[arg(long)]
+        check: bool,
     },
 }
 #[derive(Subcommand)]
@@ -299,6 +314,12 @@ fn run(cli: Cli) -> Result<()> {
                 Database::convert(source, destination, format)?;
                 Ok(())
             }
+            Command::Fmt {
+                paths,
+                stdin,
+                stdin_path,
+                check,
+            } => fmt_command(paths, stdin, stdin_path, check),
         };
     }
     let path = cli.database.unwrap_or_else(|| PathBuf::from(":memory:"));
@@ -369,6 +390,107 @@ fn run(cli: Cli) -> Result<()> {
     }
     Ok(())
 }
+fn fmt_command(
+    paths: Vec<PathBuf>,
+    stdin: bool,
+    stdin_path: Option<PathBuf>,
+    check: bool,
+) -> Result<()> {
+    if stdin {
+        let mut input = String::new();
+        io::stdin().lock().read_to_string(&mut input)?;
+        let label = stdin_path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "<stdin>".into());
+        let formatted =
+            boxdb::fmt::format_sql(&input).map_err(|error| error.with_context(&label))?;
+        if check {
+            if formatted != input {
+                eprintln!("{label}");
+                return Err(Error::new("SQL input is not formatted".into()));
+            }
+            return Ok(());
+        }
+        io::stdout().lock().write_all(formatted.as_bytes())?;
+        return Ok(());
+    }
+    if paths.is_empty() {
+        return Err(Error::new("provide one or more paths or --stdin".into()));
+    }
+    let files = collect_sql_files(&paths)?;
+    let mut unformatted = Vec::new();
+    let mut had_error = false;
+    for path in files {
+        let original = fs::read_to_string(&path)?;
+        let formatted = match boxdb::fmt::format_sql(&original) {
+            Ok(sql) => sql,
+            Err(error) => {
+                eprintln!("boxdb: {}", error.with_context(path.display()));
+                had_error = true;
+                continue;
+            }
+        };
+        if formatted != original {
+            if check {
+                unformatted.push(path);
+            } else {
+                fs::write(&path, formatted)?;
+            }
+        }
+    }
+    if had_error {
+        return Err(Error::new("failed to format one or more SQL files".into()));
+    }
+    if !unformatted.is_empty() {
+        for path in &unformatted {
+            eprintln!("{}", path.display());
+        }
+        return Err(Error::new(format!(
+            "{} SQL file(s) need formatting",
+            unformatted.len()
+        )));
+    }
+    Ok(())
+}
+
+fn collect_sql_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for path in paths {
+        if !path.exists() {
+            return Err(Error::new(format!("path not found: {}", path.display())));
+        }
+        if path.is_file() {
+            files.push(path.clone());
+        } else if path.is_dir() {
+            collect_sql_dir(path, &mut files)?;
+        }
+    }
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
+fn collect_sql_dir(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    let mut entries = fs::read_dir(dir)?.collect::<std::result::Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|e| e.path());
+    for entry in entries {
+        let path = entry.path();
+        if path.is_dir() {
+            if matches!(
+                path.file_name().and_then(|n| n.to_str()),
+                Some(".git" | "node_modules" | "target")
+            ) {
+                continue;
+            }
+            collect_sql_dir(&path, out)?;
+        } else if path.is_file() && path.extension().is_some_and(|ext| ext == "sql") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
 fn print_recovery(report: &boxdb::RecoveryReport, json: bool) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string(report)?);
