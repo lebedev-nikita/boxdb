@@ -1,12 +1,12 @@
 //! Opinionated SQLite and BoxDB SQL formatter.
-mod ast;
 mod doc;
-mod lexer;
-mod parser;
 mod printer;
 
+use crate::sql::{
+    lexer::{self, Token, TokenKind, Trivia},
+    parser,
+};
 use crate::{Error, Result};
-use lexer::{Token, TokenKind, Trivia};
 
 const LINE_WIDTH: usize = 100;
 

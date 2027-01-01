@@ -93,6 +93,29 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
+    /// Lint BoxDB SQL files, migration directories, or stdin.
+    Lint {
+        /// SQL files or directories to lint.
+        paths: Vec<PathBuf>,
+        /// SQL file, migration directory, or boxdb-schema YAML file providing schema metadata.
+        #[arg(long)]
+        schema: Option<PathBuf>,
+        /// Verify every migration has a non-empty, executable migrate:down rollback.
+        #[arg(long)]
+        check_down: bool,
+        /// Target storage format for compatibility checks.
+        #[arg(long, value_enum, default_value = "binary")]
+        format: Format,
+        /// Emit a JSON lint report.
+        #[arg(long)]
+        json: bool,
+        /// Read SQL from stdin instead of files.
+        #[arg(long, conflicts_with = "paths")]
+        stdin: bool,
+        /// Virtual path used in diagnostics when reading from --stdin.
+        #[arg(long, requires = "stdin")]
+        stdin_path: Option<PathBuf>,
+    },
 }
 #[derive(Subcommand)]
 enum SchemaCommand {
@@ -150,21 +173,26 @@ fn main() {
                 Command::Check { json: true, .. }
                     | Command::Repair { json: true, .. }
                     | Command::Recover { json: true, .. }
+                    | Command::Lint { json: true, .. }
             )
         );
-    if let Err(error) = run(cli) {
-        if json {
-            eprintln!(
-                "{}",
-                serde_json::to_string(&error).expect("serialize error")
-            );
-        } else {
-            eprintln!("boxdb: {error}");
+    match run(cli) {
+        Ok(0) => {}
+        Ok(code) => std::process::exit(code),
+        Err(error) => {
+            if json {
+                eprintln!(
+                    "{}",
+                    serde_json::to_string(&error).expect("serialize error")
+                );
+            } else {
+                eprintln!("boxdb: {error}");
+            }
+            std::process::exit(1);
         }
-        std::process::exit(1);
     }
 }
-fn run(cli: Cli) -> Result<()> {
+fn run(cli: Cli) -> Result<i32> {
     if let Some(command) = cli.command {
         return match command {
             Command::Repair {
@@ -172,13 +200,14 @@ fn run(cli: Cli) -> Result<()> {
                 destination,
                 json,
                 ..
-            } => print_recovery(&Database::repair_file(source, destination)?, json),
+            } => print_recovery(&Database::repair_file(source, destination)?, json).map(|()| 0),
             Command::Recover {
                 source,
                 destination,
                 format,
                 json,
-            } => print_recovery(&Database::recover_file(source, destination, format)?, json),
+            } => print_recovery(&Database::recover_file(source, destination, format)?, json)
+                .map(|()| 0),
             Command::Check {
                 database,
                 quick,
@@ -206,7 +235,7 @@ fn run(cli: Cli) -> Result<()> {
                         Error::new("database check did not pass".into()).with_context("check")
                     );
                 }
-                Ok(())
+                Ok(0)
             }
             Command::Schema {
                 command: SchemaCommand::Dump { database, format },
@@ -214,13 +243,13 @@ fn run(cli: Cli) -> Result<()> {
                 io::stdout()
                     .lock()
                     .write_all(&Database::dump_schema_file(database, format)?)?;
-                Ok(())
+                Ok(0)
             }
             Command::Migrate {
                 command: MigrationCommand::New { name, dir },
             } => {
                 println!("{}", MigrationSet::create(dir, &name)?.display());
-                Ok(())
+                Ok(0)
             }
             Command::Migrate {
                 command:
@@ -257,7 +286,7 @@ fn run(cli: Cli) -> Result<()> {
                 if check && statuses.iter().any(|s| s.state == MigrationState::Pending) {
                     return Err(Error::new("pending migrations".into()));
                 }
-                Ok(())
+                Ok(0)
             }
             Command::Migrate {
                 command:
@@ -280,7 +309,7 @@ fn run(cli: Cli) -> Result<()> {
                         println!("Reverted {} {}", migration.version, migration.name);
                     }
                 }
-                Ok(())
+                Ok(0)
             }
             Command::Migrate {
                 command:
@@ -301,7 +330,7 @@ fn run(cli: Cli) -> Result<()> {
                         println!("Applied {} {}", migration.version, migration.name);
                     }
                 }
-                Ok(())
+                Ok(0)
             }
             Command::Convert {
                 source,
@@ -312,14 +341,23 @@ fn run(cli: Cli) -> Result<()> {
                     return Err(Error::new("source database not found".into()));
                 }
                 Database::convert(source, destination, format)?;
-                Ok(())
+                Ok(0)
             }
             Command::Fmt {
                 paths,
                 stdin,
                 stdin_path,
                 check,
-            } => fmt_command(paths, stdin, stdin_path, check),
+            } => fmt_command(paths, stdin, stdin_path, check).map(|()| 0),
+            Command::Lint {
+                paths,
+                schema,
+                check_down,
+                format,
+                json,
+                stdin,
+                stdin_path,
+            } => lint_command(paths, schema, check_down, format, json, stdin, stdin_path),
         };
     }
     let path = cli.database.unwrap_or_else(|| PathBuf::from(":memory:"));
@@ -329,7 +367,7 @@ fn run(cli: Cli) -> Result<()> {
         Database::open(path, cli.format)?
     };
     if let Some(sql) = cli.execute {
-        return execute(&mut db, &sql, cli.json);
+        return execute(&mut db, &sql, cli.json).map(|()| 0);
     }
     let interactive = io::stdin().is_terminal();
     let mut pending = String::new();
@@ -388,7 +426,60 @@ fn run(cli: Cli) -> Result<()> {
     if !pending.trim().is_empty() {
         execute(&mut db, &pending, cli.json)?;
     }
-    Ok(())
+    Ok(0)
+}
+
+fn lint_command(
+    paths: Vec<PathBuf>,
+    schema: Option<PathBuf>,
+    check_down: bool,
+    format: Format,
+    json: bool,
+    stdin: bool,
+    stdin_path: Option<PathBuf>,
+) -> Result<i32> {
+    let options = boxdb::lint::LintOptions {
+        schema,
+        format,
+        check_down,
+    };
+    let report = if stdin {
+        let mut input = String::new();
+        io::stdin().lock().read_to_string(&mut input)?;
+        let label = stdin_path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "<stdin>".into());
+        boxdb::lint::lint_sql_named(&input, &label, &options)?
+    } else if paths.is_empty() {
+        return Err(Error::new("provide one or more paths or --stdin".into()));
+    } else {
+        boxdb::lint::lint_paths(&paths, &options)?
+    };
+
+    if json {
+        println!("{}", serde_json::to_string(&report)?);
+    } else {
+        for diag in &report.diagnostics {
+            let location = match (&diag.path, diag.line, diag.column) {
+                (Some(path), Some(line), Some(col)) => format!("{path}:{line}:{col}: "),
+                (Some(path), Some(line), None) => format!("{path}:{line}: "),
+                (Some(path), None, _) => format!("{path}: "),
+                (None, Some(line), Some(col)) => format!("{line}:{col}: "),
+                (None, Some(line), None) => format!("{line}: "),
+                (None, None, _) => String::new(),
+            };
+            println!(
+                "{location}{}[{}]: {}",
+                diag.severity, diag.rule, diag.message
+            );
+            if let Some(suggestion) = &diag.suggestion {
+                println!("  suggestion: {suggestion}");
+            }
+        }
+    }
+
+    Ok(i32::from(report.has_errors()))
 }
 fn fmt_command(
     paths: Vec<PathBuf>,

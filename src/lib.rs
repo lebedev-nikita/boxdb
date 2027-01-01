@@ -31,7 +31,9 @@ pub use error::{Error, ErrorOperation, OperationOutcome};
 pub use recovery::{RecoveryReport, RejectedDocument};
 pub type Result<T> = std::result::Result<T, Error>;
 pub mod fmt;
+pub mod lint;
 pub mod migrations;
+mod sql;
 pub mod types;
 pub use types::{Type, Value};
 mod decimal;
@@ -187,6 +189,11 @@ impl Database {
     /// Export committed schema without opening a writer or changing the source.
     pub fn dump_schema_file(path: impl AsRef<Path>, format: SchemaFormat) -> Result<Vec<u8>> {
         schema_dump::dump(&storage::reader(path.as_ref())?, format)
+    }
+
+    pub(crate) fn verify_readable(&self) -> Result<()> {
+        crate::readable::write_log(&self.connection, &self.types.borrow(), &mut std::io::sink())?;
+        Ok(())
     }
 
     fn new(connection: Connection, binary: bool) -> Result<Self> {

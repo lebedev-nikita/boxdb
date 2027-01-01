@@ -1,21 +1,58 @@
-use super::lexer::{TokenKind, Trivia};
+use super::lexer::{Loc, TokenKind, Trivia};
+
+/// Remove SQL single-quote delimiters and unescape doubled quotes (`''` -> `'`).
+pub fn unquote_string_literal(raw: &str) -> Option<String> {
+    let inner = raw.strip_prefix('\'')?.strip_suffix('\'')?;
+    Some(inner.replace("''", "'"))
+}
+
+/// Remove identifier quotes (`"..."`, `` `...` ``, `[...]`, or `'...'`) and unescape doubled delimiters.
+pub fn unquote_ident(raw: &str) -> String {
+    if let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        return inner.replace("\"\"", "\"");
+    }
+    if let Some(inner) = raw.strip_prefix('`').and_then(|s| s.strip_suffix('`')) {
+        return inner.replace("``", "`");
+    }
+    if let Some(inner) = raw.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return inner.to_owned();
+    }
+    if let Some(inner) = unquote_string_literal(raw) {
+        return inner;
+    }
+    raw.to_owned()
+}
 
 #[derive(Clone, Debug)]
 pub struct Name {
     pub text: String,
     pub quoted: bool,
     pub force_upper: bool,
+    pub loc: Loc,
     pub leading: Vec<Trivia>,
 }
 
 impl Name {
-    pub fn plain(text: String, quoted: bool, leading: Vec<Trivia>) -> Self {
+    pub fn plain(text: String, quoted: bool, loc: Loc, leading: Vec<Trivia>) -> Self {
         Self {
             text,
             quoted,
             force_upper: false,
+            loc,
             leading,
         }
+    }
+
+    pub fn unquoted(&self) -> String {
+        if self.quoted {
+            unquote_ident(&self.text)
+        } else {
+            self.text.clone()
+        }
+    }
+
+    pub fn eq_ident(&self, other: &str) -> bool {
+        self.unquoted().eq_ignore_ascii_case(other)
     }
 }
 
@@ -24,10 +61,31 @@ pub struct QualifiedName {
     pub parts: Vec<Name>,
 }
 
+impl QualifiedName {
+    pub fn loc(&self) -> Loc {
+        self.parts.first().map(|p| p.loc).unwrap_or_default()
+    }
+
+    pub fn last_unquoted(&self) -> String {
+        self.parts.last().map(Name::unquoted).unwrap_or_default()
+    }
+
+    pub fn schema_unquoted(&self) -> Option<String> {
+        if self.parts.len() >= 2 {
+            Some(self.parts[0].unquoted())
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct TypeSpec {
     pub name: String,
+    pub quoted: bool,
+    pub loc: Loc,
     pub args: Option<Vec<TypeArg>>,
+    pub trailing_comma: bool,
     pub array_element: Option<Box<TypeSpec>>,
     pub array_suffix_count: usize,
 }
@@ -50,6 +108,7 @@ pub struct Document {
 #[derive(Clone, Debug)]
 pub struct StmtNode {
     pub stmt: Statement,
+    pub loc: Loc,
     pub leading: Vec<Trivia>,
     pub trailing: Vec<Trivia>,
 }
@@ -166,6 +225,7 @@ pub struct ColumnDef {
 #[derive(Clone, Debug)]
 pub struct ColumnConstraint {
     pub name: Option<Name>,
+    pub loc: Loc,
     pub kind: ColumnConstraintKind,
 }
 
@@ -200,6 +260,7 @@ pub enum ColumnConstraintKind {
 #[derive(Clone, Debug)]
 pub struct TableConstraint {
     pub name: Option<Name>,
+    pub loc: Loc,
     pub kind: TableConstraintKind,
     pub leading: Vec<Trivia>,
     pub trailing: Vec<Trivia>,
@@ -423,7 +484,7 @@ pub enum SelectItemKind {
     Star,
     TableStar(QualifiedName),
     Expr {
-        expr: Expr,
+        expr: Box<Expr>,
         alias: Option<(bool, Name)>,
     },
 }
@@ -609,10 +670,19 @@ pub enum WindowRef {
     Spec(Box<WindowSpec>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiteralKind {
+    String,
+    Blob,
+    Number,
+    Keyword,
+}
+
 #[derive(Clone, Debug)]
 pub enum Expr {
     Literal {
         text: String,
+        kind: LiteralKind,
     },
     Param {
         text: String,
@@ -626,6 +696,7 @@ pub enum Expr {
     Binary {
         left: Box<Expr>,
         op: String,
+        op_loc: Loc,
         right: Box<Expr>,
     },
     Between {
@@ -679,6 +750,7 @@ pub enum Expr {
     Cast {
         expr: Box<Expr>,
         data_type: TypeSpec,
+        loc: Loc,
     },
     Case {
         operand: Option<Box<Expr>>,

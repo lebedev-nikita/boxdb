@@ -80,6 +80,28 @@ migrations already applied to existing databases, as checksum verification will
 reject changed files. See the [CLI guide](../packages/cli/README.md) for Zed
 format-on-save configuration.
 
+## Linting SQL and migrations
+
+Check SQL files and migration directories with `boxdb lint` (or the Rust
+`boxdb::lint` module):
+
+```sh
+boxdb lint db/migrations --check-down --format readable
+boxdb lint queries.sql --schema db/schema.yaml --json
+boxdb lint --stdin --stdin-path queries.sql < queries.sql
+```
+
+`boxdb lint` reports BoxDB idioms (`prefer-enum`, `prefer-boolean`,
+`prefer-boolean-literal`, `prefer-varchar`, `prefer-sized-int`) and quiet
+pitfalls (`decimal-from-real-literal`, `readonly-replace`) as warnings (exit
+`0`), and enforces BoxDB contracts as errors with `file:line:col` locations
+(exit `1`). For migration directories, it checks filenames, duplicate versions,
+section markers, forbidden statements, and runs the `up` chain (plus `down`
+with `--check-down`) in memory. Pass `--format readable` to check readable YAML
+compatibility, including virtual tables and non-finite floats. Pass `--schema`
+with a `.sql` file, migration directory or `boxdb-schema` YAML dump when
+linting standalone queries.
+
 ## Migrations from application code
 
 All clients use the same Rust migration runner and `__boxdb_migrations` history

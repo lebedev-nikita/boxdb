@@ -1,6 +1,6 @@
-use super::ast::*;
 use super::doc::Doc;
-use super::lexer::{TokenKind, Trivia};
+use crate::sql::ast::*;
+use crate::sql::lexer::{TokenKind, Trivia};
 
 const BUILTIN_COLLATIONS: &[&str] = &["BINARY", "NOCASE", "RTRIM"];
 
@@ -1637,7 +1637,9 @@ fn print_where_expr(expr: &Expr, simple: bool) -> Doc {
         return print_expr(expr);
     }
     match expr {
-        Expr::Binary { left, op, right } if op == "AND" || op == "OR" => Doc::group(Doc::concat([
+        Expr::Binary {
+            left, op, right, ..
+        } if op == "AND" || op == "OR" => Doc::group(Doc::concat([
             print_where_expr(left, false),
             Doc::SoftLineOrSpace,
             Doc::text(op.clone()),
@@ -1667,9 +1669,11 @@ fn print_expr_tuple(items: &[Expr]) -> Doc {
 
 fn print_expr(expr: &Expr) -> Doc {
     match expr {
-        Expr::Literal { text } | Expr::Param { text } => Doc::text(text.clone()),
+        Expr::Literal { text, .. } | Expr::Param { text } => Doc::text(text.clone()),
         Expr::Ident(qname) => print_qualified_name(qname),
-        Expr::Unary { op, tight, expr } => {
+        Expr::Unary {
+            op, tight, expr, ..
+        } => {
             if *tight {
                 let needs_space = *op == "-" && starts_with_minus(expr);
                 Doc::concat([
@@ -1685,7 +1689,9 @@ fn print_expr(expr: &Expr) -> Doc {
                 Doc::concat([Doc::text(*op), Doc::text(" "), print_expr(expr)])
             }
         }
-        Expr::Binary { left, op, right } => Doc::concat([
+        Expr::Binary {
+            left, op, right, ..
+        } => Doc::concat([
             print_expr(left),
             Doc::text(" "),
             Doc::text(op.clone()),
@@ -1828,7 +1834,9 @@ fn print_expr(expr: &Expr) -> Doc {
             }
             Doc::concat(parts)
         }
-        Expr::Cast { expr, data_type } => Doc::concat([
+        Expr::Cast {
+            expr, data_type, ..
+        } => Doc::concat([
             Doc::text("CAST("),
             print_expr(expr),
             Doc::text(" AS "),
