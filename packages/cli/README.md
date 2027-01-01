@@ -97,5 +97,17 @@ To format SQL on save in Zed:
 }
 ```
 
+Lint SQL files, migration directories or stdin for BoxDB idioms, quiet pitfalls
+and contract errors (see `boxdb lint --help` for options):
+
+```sh
+boxdb lint db/migrations --check-down --format readable
+boxdb lint queries.sql --schema db/schema.yaml
+boxdb lint --stdin --stdin-path queries.sql < queries.sql
+boxdb lint db/migrations --json
+```
+
+Warnings exit `0`; syntax, contract and migration errors exit `1`.
+
 See the [BoxDB documentation](https://github.com/lebedev-nikita/boxdb#readme)
 for storage formats, supported types, migrations and language clients.

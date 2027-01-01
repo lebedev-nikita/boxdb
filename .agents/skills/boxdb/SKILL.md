@@ -165,6 +165,12 @@ Format new SQL files and migrations with `boxdb fmt` (use `--check` in CI and
 reformat migrations already applied to existing databases, because SHA-256
 checksums are verified.
 
+Lint SQL files and migrations with `boxdb lint` (pass `--check-down` and
+`--format readable` for migration directories when applicable, `--schema` with
+a `.sql` file, migration directory or `db/schema.yaml` for standalone queries,
+and `--json` for structured output). Warnings exit 0; contract, syntax and
+migration errors exit 1.
+
 Read [migrations](https://github.com/lebedev-nikita/boxdb/blob/main/docs/migrations.md)
 for migration commands and schema export details.
 

@@ -1,5 +1,45 @@
 use crate::{Error, Result};
 
+/// 1-based source line and column coordinate. Line 0 indicates EOF.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Loc {
+    pub line: usize,
+    pub col: usize,
+}
+
+impl Loc {
+    pub const fn new(line: usize, col: usize) -> Self {
+        Self { line, col }
+    }
+}
+
+/// Structured lexer, parser, or migration section error with source location.
+#[derive(Clone, Debug)]
+pub struct SyntaxError {
+    pub loc: Loc,
+    pub message: String,
+}
+
+impl SyntaxError {
+    pub fn new(loc: Loc, message: impl Into<String>) -> Self {
+        Self {
+            loc,
+            message: message.into(),
+        }
+    }
+
+    pub fn into_error(self) -> Error {
+        if self.loc.line == 0 {
+            Error::new(format!("EOF: {}", self.message))
+        } else {
+            Error::new(format!(
+                "{}:{}: {}",
+                self.loc.line, self.loc.col, self.message
+            ))
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trivia {
     LineComment(String),
@@ -69,8 +109,8 @@ fn is_ident_continue(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '$' || (!c.is_ascii() && c.is_alphanumeric())
 }
 
-fn lex_error(line: usize, col: usize, msg: &str) -> Error {
-    Error::new(format!("{line}:{col}: {msg}"))
+fn lex_error(line: usize, col: usize, msg: &str) -> SyntaxError {
+    SyntaxError::new(Loc::new(line, col), msg)
 }
 
 struct Scanner<'a> {
@@ -83,11 +123,15 @@ struct Scanner<'a> {
 
 impl<'a> Scanner<'a> {
     fn new(src: &'a str) -> Self {
+        Self::new_from(src, 1)
+    }
+
+    fn new_from(src: &'a str, start_line: usize) -> Self {
         Self {
             src,
             bytes: src.as_bytes(),
             pos: 0,
-            line: 1,
+            line: start_line,
             col: 1,
         }
     }
@@ -132,7 +176,12 @@ impl<'a> Scanner<'a> {
         b
     }
 
-    fn scan_quoted(&mut self, close: u8, allow_escape: bool, what: &str) -> Result<String> {
+    fn scan_quoted(
+        &mut self,
+        close: u8,
+        allow_escape: bool,
+        what: &str,
+    ) -> std::result::Result<String, SyntaxError> {
         let start = self.pos;
         let start_line = self.line;
         let start_col = self.col;
@@ -231,7 +280,14 @@ impl<'a> Scanner<'a> {
 }
 
 pub fn tokenize(src: &str) -> Result<LexResult> {
-    let mut s = Scanner::new(src);
+    tokenize_from_detailed(src, 1).map_err(SyntaxError::into_error)
+}
+
+pub fn tokenize_from_detailed(
+    src: &str,
+    start_line: usize,
+) -> std::result::Result<LexResult, SyntaxError> {
+    let mut s = Scanner::new_from(src, start_line);
     let mut tokens: Vec<Token> = Vec::new();
     let mut pending_leading: Vec<Trivia> = Vec::new();
 
@@ -551,18 +607,39 @@ pub fn tokenize(src: &str) -> Result<LexResult> {
     })
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct MigrationSections<'a> {
+    pub preamble: &'a str,
+    pub up: &'a str,
+    pub up_directive_line: usize,
+    pub up_start_line: usize,
+    pub down: &'a str,
+    pub down_directive_line: usize,
+    pub down_start_line: usize,
+}
+
 /// Split a migration document into `(preamble, up, down)` matching `src/migrations.rs`
 /// boundary rules. Returns `Ok(None)` when the document contains no migration directives.
 pub fn find_migration_sections(src: &str) -> Result<Option<(&str, &str, &str)>> {
+    split_migration_sections(src)
+        .map(|opt| opt.map(|s| (s.preamble, s.up, s.down)))
+        .map_err(SyntaxError::into_error)
+}
+
+/// Split a migration document while preserving 1-based directive and section start line numbers.
+pub fn split_migration_sections(
+    src: &str,
+) -> std::result::Result<Option<MigrationSections<'_>>, SyntaxError> {
     let mut s = Scanner::new(src);
-    let mut up_range: Option<(usize, usize)> = None;
-    let mut down_range: Option<(usize, usize)> = None;
+    let mut up_range: Option<(usize, usize, usize, usize)> = None;
+    let mut down_range: Option<(usize, usize, usize, usize)> = None;
 
     while !s.is_eof() {
         let b = s.bytes[s.pos];
         if b == b'-' && s.peek_byte_at(1) == Some(b'-') {
             let line_start = src[..s.pos].rfind('\n').map_or(0, |i| i + 1);
             let comment_start = s.pos;
+            let directive_line = s.line;
             while let Some(ch) = s.peek() {
                 if ch == '\n' {
                     break;
@@ -582,31 +659,37 @@ pub fn find_migration_sections(src: &str) -> Result<Option<(&str, &str, &str)>> 
                     .all(char::is_whitespace)
             {
                 let section_start = down_range
-                    .map(|(_, end)| end)
-                    .or_else(|| up_range.map(|(_, end)| end))
+                    .map(|(_, end, _, _)| end)
+                    .or_else(|| up_range.map(|(_, end, _, _)| end))
                     .unwrap_or(0);
                 let previous = &src[section_start..line_start];
                 if !crate::schema::keyword(previous).is_empty() {
-                    let cstr = std::ffi::CString::new(format!("{previous};"))
-                        .map_err(|e| Error::new("SQL contains NUL".into()).with_source(e))?;
+                    let cstr = std::ffi::CString::new(format!("{previous};")).map_err(|e| {
+                        lex_error(directive_line, 1, &format!("SQL contains NUL: {e}"))
+                    })?;
                     // SAFETY: cstr is alive and NUL-terminated for this call.
                     if unsafe { rusqlite::ffi::sqlite3_complete(cstr.as_ptr()) } == 0 {
                         continue;
                     }
                 }
+                let next_start_line = if line_end > comment_end {
+                    directive_line + 1
+                } else {
+                    directive_line
+                };
                 match body {
                     "migrate:up" if up_range.is_none() && down_range.is_none() => {
                         if !crate::schema::keyword(&src[..line_start]).is_empty() {
-                            return Err(lex_error(s.line, 1, "SQL before migrate:up"));
+                            return Err(lex_error(directive_line, 1, "SQL before migrate:up"));
                         }
-                        up_range = Some((line_start, line_end));
+                        up_range = Some((line_start, line_end, directive_line, next_start_line));
                     }
                     "migrate:down" if up_range.is_some() && down_range.is_none() => {
-                        down_range = Some((line_start, line_end));
+                        down_range = Some((line_start, line_end, directive_line, next_start_line));
                     }
                     _ => {
                         return Err(lex_error(
-                            s.line,
+                            directive_line,
                             1,
                             "expected exactly one migrate:up followed by migrate:down; directive options are unsupported",
                         ));
@@ -665,12 +748,19 @@ pub fn find_migration_sections(src: &str) -> Result<Option<(&str, &str, &str)>> 
 
     match (up_range, down_range) {
         (None, None) => Ok(None),
-        (Some(_), None) => Err(Error::new("missing migrate:down".into())),
-        (None, Some(_)) => Err(Error::new("missing migrate:up".into())),
-        (Some((up_start, up_end)), Some((down_start, down_end))) => Ok(Some((
-            &src[..up_start],
-            &src[up_end..down_start],
-            &src[down_end..],
-        ))),
+        (Some((_, _, up_dir, _)), None) => Err(lex_error(up_dir, 1, "missing migrate:down")),
+        (None, Some((_, _, down_dir, _))) => Err(lex_error(down_dir, 1, "missing migrate:up")),
+        (
+            Some((up_start, up_end, up_directive_line, up_start_line)),
+            Some((down_start, down_end, down_directive_line, down_start_line)),
+        ) => Ok(Some(MigrationSections {
+            preamble: &src[..up_start],
+            up: &src[up_end..down_start],
+            up_directive_line,
+            up_start_line,
+            down: &src[down_end..],
+            down_directive_line,
+            down_start_line,
+        })),
     }
 }

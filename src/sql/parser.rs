@@ -1,6 +1,8 @@
 use super::ast::*;
-use super::lexer::{Token, TokenKind, Trivia};
-use crate::{Error, Result};
+use super::lexer::{Loc, SyntaxError, Token, TokenKind, Trivia};
+use crate::Result;
+
+type ParseResult<T> = std::result::Result<T, SyntaxError>;
 
 const BUILTIN_TYPES: &[&str] = &[
     "INT",
@@ -304,7 +306,7 @@ impl Parser {
         }
     }
 
-    fn expect_word(&mut self, kw: &str) -> Result<Token> {
+    fn expect_word(&mut self, kw: &str) -> ParseResult<Token> {
         if let Some(t) = self.take_word(kw) {
             Ok(t)
         } else {
@@ -312,7 +314,7 @@ impl Parser {
         }
     }
 
-    fn expect_kind(&mut self, kind: TokenKind, label: &str) -> Result<Token> {
+    fn expect_kind(&mut self, kind: TokenKind, label: &str) -> ParseResult<Token> {
         if let Some(t) = self.take_kind(kind) {
             Ok(t)
         } else {
@@ -328,15 +330,20 @@ impl Parser {
         }
     }
 
-    fn err(&self, msg: &str) -> Error {
+    fn err(&self, msg: &str) -> SyntaxError {
         if let Some(t) = self.peek() {
-            Error::new(format!("{}:{}: {msg}, got '{}'", t.line, t.col, t.text))
+            SyntaxError::new(Loc::new(t.line, t.col), format!("{msg}, got '{}'", t.text))
         } else {
-            Error::new(format!("EOF: {msg}"))
+            SyntaxError::new(Loc::default(), msg)
         }
     }
 
-    pub fn parse_document(mut self) -> Result<Document> {
+    pub fn parse_document(self) -> Result<Document> {
+        self.parse_document_detailed()
+            .map_err(SyntaxError::into_error)
+    }
+
+    pub fn parse_document_detailed(mut self) -> ParseResult<Document> {
         let mut statements = Vec::new();
         while !self.is_eof() {
             let mut skipped_leading = Vec::new();
@@ -365,7 +372,11 @@ impl Parser {
         })
     }
 
-    fn parse_stmt_node(&mut self) -> Result<StmtNode> {
+    fn parse_stmt_node(&mut self) -> ParseResult<StmtNode> {
+        let loc = self
+            .peek()
+            .map(|t| Loc::new(t.line, t.col))
+            .unwrap_or_default();
         let leading = self.peek().map(|t| t.leading.clone()).unwrap_or_default();
         let stmt = self.parse_statement()?;
         let mut trailing = self.prev_trailing();
@@ -375,12 +386,13 @@ impl Parser {
         }
         Ok(StmtNode {
             stmt,
+            loc,
             leading,
             trailing,
         })
     }
 
-    fn parse_statement(&mut self) -> Result<Statement> {
+    fn parse_statement(&mut self) -> ParseResult<Statement> {
         if self.is_word("EXPLAIN") {
             self.bump();
             let query_plan = if self.take_word("QUERY").is_some() {
@@ -521,7 +533,7 @@ impl Parser {
         Err(self.err("unsupported statement"))
     }
 
-    fn parse_pragma(&mut self) -> Result<Statement> {
+    fn parse_pragma(&mut self) -> ParseResult<Statement> {
         let name = self.parse_qualified_name()?;
         let mode_pragma = name.parts.last().is_some_and(|p| {
             [
@@ -549,7 +561,7 @@ impl Parser {
         Ok(Statement::Pragma { name, value })
     }
 
-    fn parse_pragma_arg(&mut self, preserve_word: bool) -> Result<PragmaArg> {
+    fn parse_pragma_arg(&mut self, preserve_word: bool) -> ParseResult<PragmaArg> {
         if let Some(tok) = self.peek()
             && tok.kind == TokenKind::Word
             && !self
@@ -570,7 +582,7 @@ impl Parser {
         Ok(PragmaArg::Expr(self.parse_expr()?))
     }
 
-    fn parse_with_or_dml(&mut self) -> Result<Statement> {
+    fn parse_with_or_dml(&mut self) -> ParseResult<Statement> {
         if !self.is_word("WITH") {
             return Ok(Statement::Query(Box::new(self.parse_query(None)?)));
         }
@@ -586,22 +598,32 @@ impl Parser {
         }
     }
 
-    fn parse_name(&mut self) -> Result<Name> {
+    fn parse_name(&mut self) -> ParseResult<Name> {
         let tok = self.peek().ok_or_else(|| self.err("expected identifier"))?;
         match tok.kind {
             TokenKind::Word => {
                 let tok = self.bump();
-                Ok(Name::plain(tok.text, false, tok.leading))
+                Ok(Name::plain(
+                    tok.text,
+                    false,
+                    Loc::new(tok.line, tok.col),
+                    tok.leading,
+                ))
             }
             TokenKind::QuotedIdent | TokenKind::StringLiteral => {
                 let tok = self.bump();
-                Ok(Name::plain(tok.text, true, tok.leading))
+                Ok(Name::plain(
+                    tok.text,
+                    true,
+                    Loc::new(tok.line, tok.col),
+                    tok.leading,
+                ))
             }
             _ => Err(self.err("expected identifier")),
         }
     }
 
-    fn parse_qualified_name(&mut self) -> Result<QualifiedName> {
+    fn parse_qualified_name(&mut self) -> ParseResult<QualifiedName> {
         let mut parts = vec![self.parse_name()?];
         while self.take_kind(TokenKind::Dot).is_some() {
             parts.push(self.parse_name()?);
@@ -617,7 +639,7 @@ impl Parser {
         Ok(QualifiedName { parts })
     }
 
-    fn parse_create(&mut self) -> Result<Statement> {
+    fn parse_create(&mut self) -> ParseResult<Statement> {
         self.expect_word("CREATE")?;
         if self.take_word("VIRTUAL").is_some() {
             return Ok(Statement::CreateVirtualTable(
@@ -656,7 +678,7 @@ impl Parser {
         Err(self.err("unsupported CREATE statement"))
     }
 
-    fn parse_if_not_exists(&mut self) -> Result<bool> {
+    fn parse_if_not_exists(&mut self) -> ParseResult<bool> {
         if self.take_word("IF").is_some() {
             self.expect_word("NOT")?;
             self.expect_word("EXISTS")?;
@@ -666,7 +688,10 @@ impl Parser {
         }
     }
 
-    fn parse_create_table_rest(&mut self, temp_kw: Option<&'static str>) -> Result<CreateTable> {
+    fn parse_create_table_rest(
+        &mut self,
+        temp_kw: Option<&'static str>,
+    ) -> ParseResult<CreateTable> {
         let if_not_exists = self.parse_if_not_exists()?;
         let name = self.parse_qualified_name()?;
         if self.take_word("AS").is_some() {
@@ -737,7 +762,7 @@ impl Parser {
         self.in_trigger && self.is_word("END")
     }
 
-    fn parse_create_virtual_table(&mut self) -> Result<CreateVirtualTable> {
+    fn parse_create_virtual_table(&mut self) -> ParseResult<CreateVirtualTable> {
         self.expect_word("TABLE")?;
         let if_not_exists = self.parse_if_not_exists()?;
         let name = self.parse_qualified_name()?;
@@ -782,7 +807,7 @@ impl Parser {
         })
     }
 
-    fn parse_alter_table(&mut self) -> Result<AlterTable> {
+    fn parse_alter_table(&mut self) -> ParseResult<AlterTable> {
         self.expect_word("ALTER")?;
         self.expect_word("TABLE")?;
         let name = self.parse_qualified_name()?;
@@ -820,7 +845,7 @@ impl Parser {
         Ok(AlterTable { name, action })
     }
 
-    fn parse_create_index_rest(&mut self, unique: bool) -> Result<CreateIndex> {
+    fn parse_create_index_rest(&mut self, unique: bool) -> ParseResult<CreateIndex> {
         let if_not_exists = self.parse_if_not_exists()?;
         let name = self.parse_qualified_name()?;
         self.expect_word("ON")?;
@@ -841,7 +866,7 @@ impl Parser {
         })
     }
 
-    fn parse_create_view_rest(&mut self, temp_kw: Option<&'static str>) -> Result<CreateView> {
+    fn parse_create_view_rest(&mut self, temp_kw: Option<&'static str>) -> ParseResult<CreateView> {
         let if_not_exists = self.parse_if_not_exists()?;
         let name = self.parse_qualified_name()?;
         let columns = if self.is_kind(TokenKind::LParen) {
@@ -863,7 +888,7 @@ impl Parser {
     fn parse_create_trigger_rest(
         &mut self,
         temp_kw: Option<&'static str>,
-    ) -> Result<CreateTrigger> {
+    ) -> ParseResult<CreateTrigger> {
         let if_not_exists = self.parse_if_not_exists()?;
         let name = self.parse_qualified_name()?;
         let timing = if self.take_word("BEFORE").is_some() {
@@ -905,7 +930,7 @@ impl Parser {
         };
         let prev_in_trigger = self.in_trigger;
         self.in_trigger = true;
-        let result = (|| -> Result<_> {
+        let result = (|| -> ParseResult<_> {
             let when = if self.take_word("WHEN").is_some() {
                 Some(self.parse_expr()?)
             } else {
@@ -940,7 +965,7 @@ impl Parser {
         })
     }
 
-    fn parse_drop(&mut self) -> Result<DropStmt> {
+    fn parse_drop(&mut self) -> ParseResult<DropStmt> {
         self.expect_word("DROP")?;
         let object = if self.take_word("TABLE").is_some() {
             "TABLE"
@@ -967,7 +992,7 @@ impl Parser {
         })
     }
 
-    fn parse_with_clause(&mut self) -> Result<WithClause> {
+    fn parse_with_clause(&mut self) -> ParseResult<WithClause> {
         self.expect_word("WITH")?;
         let recursive = self.take_word("RECURSIVE").is_some();
         let mut ctes = Vec::new();
@@ -1015,7 +1040,7 @@ impl Parser {
         Ok(WithClause { recursive, ctes })
     }
 
-    fn parse_query(&mut self, pre_with: Option<WithClause>) -> Result<Query> {
+    fn parse_query(&mut self, pre_with: Option<WithClause>) -> ParseResult<Query> {
         let with = if pre_with.is_some() {
             pre_with
         } else if self.is_word("WITH") {
@@ -1064,7 +1089,7 @@ impl Parser {
         })
     }
 
-    fn parse_select_core(&mut self) -> Result<SelectCore> {
+    fn parse_select_core(&mut self) -> ParseResult<SelectCore> {
         if self.take_word("VALUES").is_some() {
             return Ok(SelectCore::Values(self.parse_values_rows()?));
         }
@@ -1155,7 +1180,7 @@ impl Parser {
         })))
     }
 
-    fn parse_select_items(&mut self) -> Result<Vec<SelectItem>> {
+    fn parse_select_items(&mut self) -> ParseResult<Vec<SelectItem>> {
         let mut items = Vec::new();
         loop {
             let leading = self.peek().map(|t| t.leading.clone()).unwrap_or_default();
@@ -1173,7 +1198,10 @@ impl Parser {
                     }
                 } else {
                     let alias = self.parse_optional_alias()?;
-                    SelectItemKind::Expr { expr, alias }
+                    SelectItemKind::Expr {
+                        expr: Box::new(expr),
+                        alias,
+                    }
                 }
             };
             let mut trailing = self.prev_trailing();
@@ -1196,7 +1224,7 @@ impl Parser {
         Ok(items)
     }
 
-    fn parse_optional_alias(&mut self) -> Result<Option<(bool, Name)>> {
+    fn parse_optional_alias(&mut self) -> ParseResult<Option<(bool, Name)>> {
         if self.take_word("AS").is_some() {
             return Ok(Some((true, self.parse_name()?)));
         }
@@ -1214,7 +1242,7 @@ impl Parser {
         Ok(None)
     }
 
-    fn parse_from_clause(&mut self) -> Result<FromClause> {
+    fn parse_from_clause(&mut self) -> ParseResult<FromClause> {
         let first = self.parse_table_factor()?;
         let mut joins = Vec::new();
         loop {
@@ -1248,7 +1276,7 @@ impl Parser {
         Ok(FromClause { first, joins })
     }
 
-    fn parse_join_op(&mut self) -> Result<Option<JoinOp>> {
+    fn parse_join_op(&mut self) -> ParseResult<Option<JoinOp>> {
         let natural = self.take_word("NATURAL").is_some();
         let kind = if self.take_word("LEFT").is_some() {
             if self.take_word("OUTER").is_some() {
@@ -1282,7 +1310,7 @@ impl Parser {
         Ok(Some(JoinOp::Join { natural, kind }))
     }
 
-    fn parse_table_factor(&mut self) -> Result<TableFactor> {
+    fn parse_table_factor(&mut self) -> ParseResult<TableFactor> {
         if self.take_kind(TokenKind::LParen).is_some() {
             if self.is_word("SELECT") || self.is_word("VALUES") || self.is_word("WITH") {
                 let query = self.parse_query(None)?;
@@ -1319,7 +1347,7 @@ impl Parser {
         })
     }
 
-    fn parse_indexed_by(&mut self) -> Result<Option<IndexedBy>> {
+    fn parse_indexed_by(&mut self) -> ParseResult<Option<IndexedBy>> {
         if self.take_word("INDEXED").is_some() {
             self.expect_word("BY")?;
             Ok(Some(IndexedBy::Index(self.parse_name()?)))
@@ -1332,7 +1360,7 @@ impl Parser {
         }
     }
 
-    fn parse_order_by(&mut self) -> Result<Vec<IndexedColumn>> {
+    fn parse_order_by(&mut self) -> ParseResult<Vec<IndexedColumn>> {
         if self.take_word("ORDER").is_none() {
             return Ok(Vec::new());
         }
@@ -1347,7 +1375,7 @@ impl Parser {
         Ok(cols)
     }
 
-    fn parse_limit(&mut self) -> Result<Option<LimitClause>> {
+    fn parse_limit(&mut self) -> ParseResult<Option<LimitClause>> {
         if self.take_word("LIMIT").is_none() {
             return Ok(None);
         }
@@ -1362,7 +1390,7 @@ impl Parser {
         Ok(Some(LimitClause { limit, offset }))
     }
 
-    fn parse_values_rows(&mut self) -> Result<Vec<ValuesRow>> {
+    fn parse_values_rows(&mut self) -> ParseResult<Vec<ValuesRow>> {
         let mut rows = Vec::new();
         loop {
             let leading = self.peek().map(|t| t.leading.clone()).unwrap_or_default();
@@ -1394,7 +1422,7 @@ impl Parser {
         Ok(rows)
     }
 
-    fn parse_insert(&mut self, with: Option<WithClause>) -> Result<InsertStmt> {
+    fn parse_insert(&mut self, with: Option<WithClause>) -> ParseResult<InsertStmt> {
         let verb = if self.take_word("REPLACE").is_some() {
             "REPLACE"
         } else {
@@ -1500,7 +1528,7 @@ impl Parser {
         })
     }
 
-    fn parse_assignments(&mut self) -> Result<Vec<Assignment>> {
+    fn parse_assignments(&mut self) -> ParseResult<Vec<Assignment>> {
         let mut items = Vec::new();
         loop {
             let leading = self.peek().map(|t| t.leading.clone()).unwrap_or_default();
@@ -1531,7 +1559,7 @@ impl Parser {
         Ok(items)
     }
 
-    fn parse_update(&mut self, with: Option<WithClause>) -> Result<UpdateStmt> {
+    fn parse_update(&mut self, with: Option<WithClause>) -> ParseResult<UpdateStmt> {
         self.expect_word("UPDATE")?;
         let or_action = if self.take_word("OR").is_some() {
             if self.take_word("ABORT").is_some() {
@@ -1613,7 +1641,7 @@ impl Parser {
         })
     }
 
-    fn parse_delete(&mut self, with: Option<WithClause>) -> Result<DeleteStmt> {
+    fn parse_delete(&mut self, with: Option<WithClause>) -> ParseResult<DeleteStmt> {
         self.expect_word("DELETE")?;
         self.expect_word("FROM")?;
         let target = self.parse_table_factor()?;
@@ -1663,7 +1691,7 @@ impl Parser {
         })
     }
 
-    fn parse_window_spec(&mut self) -> Result<WindowSpec> {
+    fn parse_window_spec(&mut self) -> ParseResult<WindowSpec> {
         self.expect_kind(TokenKind::LParen, "'('")?;
         let base = if !self.is_kind(TokenKind::RParen)
             && !self.is_word("PARTITION")
@@ -1739,7 +1767,7 @@ impl Parser {
         })
     }
 
-    fn parse_frame_bound(&mut self) -> Result<FrameBound> {
+    fn parse_frame_bound(&mut self) -> ParseResult<FrameBound> {
         if self.take_word("UNBOUNDED").is_some() {
             if self.take_word("PRECEDING").is_some() {
                 Ok(FrameBound::UnboundedPreceding)
@@ -1780,7 +1808,7 @@ impl Parser {
         false
     }
 
-    fn parse_column_def(&mut self) -> Result<ColumnDef> {
+    fn parse_column_def(&mut self) -> ParseResult<ColumnDef> {
         let name = self.parse_name()?;
         let leading = name.leading.clone();
         let data_type = if !self.is_eof()
@@ -1812,8 +1840,9 @@ impl Parser {
         })
     }
 
-    fn parse_type_spec(&mut self) -> Result<TypeSpec> {
+    fn parse_type_spec(&mut self) -> ParseResult<TypeSpec> {
         let first = self.peek().ok_or_else(|| self.err("expected data type"))?;
+        let loc = Loc::new(first.line, first.col);
         let (name, quoted_name) = match first.kind {
             TokenKind::Word => {
                 let mut words = vec![self.bump().text];
@@ -1853,12 +1882,16 @@ impl Parser {
             }
             return Ok(TypeSpec {
                 name,
+                quoted: false,
+                loc,
                 args: None,
+                trailing_comma: false,
                 array_element: Some(Box::new(elem)),
                 array_suffix_count,
             });
         }
 
+        let mut trailing_comma = false;
         let args = if self.take_kind(TokenKind::LParen).is_some() {
             let mut args = Vec::new();
             while !self.is_kind(TokenKind::RParen) {
@@ -1879,6 +1912,9 @@ impl Parser {
                 if !has_comma {
                     break;
                 }
+                if self.is_kind(TokenKind::RParen) {
+                    trailing_comma = true;
+                }
             }
             self.expect_kind(TokenKind::RParen, "')'")?;
             Some(args)
@@ -1893,13 +1929,16 @@ impl Parser {
 
         Ok(TypeSpec {
             name,
+            quoted: quoted_name,
+            loc,
             args,
+            trailing_comma,
             array_element: None,
             array_suffix_count,
         })
     }
 
-    fn parse_on_conflict(&mut self) -> Result<Option<&'static str>> {
+    fn parse_on_conflict(&mut self) -> ParseResult<Option<&'static str>> {
         if self.take_word("ON").is_none() {
             return Ok(None);
         }
@@ -1912,7 +1951,11 @@ impl Parser {
         Err(self.err("expected conflict clause"))
     }
 
-    fn parse_column_constraint(&mut self) -> Result<ColumnConstraint> {
+    fn parse_column_constraint(&mut self) -> ParseResult<ColumnConstraint> {
+        let loc = self
+            .peek()
+            .map(|t| Loc::new(t.line, t.col))
+            .unwrap_or_default();
         let name = if self.take_word("CONSTRAINT").is_some() {
             Some(self.parse_name()?)
         } else {
@@ -2017,10 +2060,14 @@ impl Parser {
         } else {
             return Err(self.err("expected column constraint"));
         };
-        Ok(ColumnConstraint { name, kind })
+        Ok(ColumnConstraint { name, loc, kind })
     }
 
-    fn parse_table_constraint(&mut self) -> Result<TableConstraint> {
+    fn parse_table_constraint(&mut self) -> ParseResult<TableConstraint> {
+        let loc = self
+            .peek()
+            .map(|t| Loc::new(t.line, t.col))
+            .unwrap_or_default();
         let leading = self.peek().map(|t| t.leading.clone()).unwrap_or_default();
         let name = if self.take_word("CONSTRAINT").is_some() {
             Some(self.parse_name()?)
@@ -2061,13 +2108,14 @@ impl Parser {
         };
         Ok(TableConstraint {
             name,
+            loc,
             kind,
             leading,
             trailing: Vec::new(),
         })
     }
 
-    fn parse_name_list(&mut self) -> Result<Vec<Name>> {
+    fn parse_name_list(&mut self) -> ParseResult<Vec<Name>> {
         self.expect_kind(TokenKind::LParen, "'('")?;
         let mut names = Vec::new();
         while !self.is_kind(TokenKind::RParen) {
@@ -2080,7 +2128,7 @@ impl Parser {
         Ok(names)
     }
 
-    fn parse_indexed_column(&mut self) -> Result<IndexedColumn> {
+    fn parse_indexed_column(&mut self) -> ParseResult<IndexedColumn> {
         let expr = self.parse_expr()?;
         let collate = if self.take_word("COLLATE").is_some() {
             Some(self.parse_name()?)
@@ -2112,7 +2160,7 @@ impl Parser {
         })
     }
 
-    fn parse_indexed_column_list(&mut self) -> Result<Vec<IndexedColumn>> {
+    fn parse_indexed_column_list(&mut self) -> ParseResult<Vec<IndexedColumn>> {
         self.expect_kind(TokenKind::LParen, "'('")?;
         let mut cols = Vec::new();
         while !self.is_kind(TokenKind::RParen) {
@@ -2125,7 +2173,7 @@ impl Parser {
         Ok(cols)
     }
 
-    fn parse_foreign_key_clause(&mut self) -> Result<ForeignKeyClause> {
+    fn parse_foreign_key_clause(&mut self) -> ParseResult<ForeignKeyClause> {
         let table = self.parse_name()?;
         let columns = if self.is_kind(TokenKind::LParen) {
             self.parse_name_list()?
@@ -2172,7 +2220,7 @@ impl Parser {
         })
     }
 
-    fn parse_fk_action(&mut self) -> Result<&'static str> {
+    fn parse_fk_action(&mut self) -> ParseResult<&'static str> {
         if self.take_word("SET").is_some() {
             if self.take_word("NULL").is_some() {
                 Ok("SET NULL")
@@ -2192,7 +2240,7 @@ impl Parser {
         }
     }
 
-    fn parse_initially(&mut self) -> Result<Option<&'static str>> {
+    fn parse_initially(&mut self) -> ParseResult<Option<&'static str>> {
         if self.take_word("INITIALLY").is_none() {
             return Ok(None);
         }
@@ -2204,11 +2252,11 @@ impl Parser {
         }
     }
 
-    fn parse_expr(&mut self) -> Result<Expr> {
+    fn parse_expr(&mut self) -> ParseResult<Expr> {
         self.parse_expr_bp(0)
     }
 
-    fn parse_expr_bp(&mut self, min_bp: u8) -> Result<Expr> {
+    fn parse_expr_bp(&mut self, min_bp: u8) -> ParseResult<Expr> {
         let mut lhs = self.parse_prefix()?;
         loop {
             if self.peek().is_some() {
@@ -2347,11 +2395,13 @@ impl Parser {
             if l_bp < min_bp {
                 break;
             }
-            self.bump();
+            let op_tok = self.bump();
+            let op_loc = Loc::new(op_tok.line, op_tok.col);
             let rhs = self.parse_expr_bp(r_bp)?;
             lhs = Expr::Binary {
                 left: Box::new(lhs),
                 op,
+                op_loc,
                 right: Box::new(rhs),
             };
         }
@@ -2386,7 +2436,7 @@ impl Parser {
         })
     }
 
-    fn parse_prefix(&mut self) -> Result<Expr> {
+    fn parse_prefix(&mut self) -> ParseResult<Expr> {
         let tok = self.peek().ok_or_else(|| self.err("expected expression"))?;
         match tok.kind {
             TokenKind::Plus => {
@@ -2440,12 +2490,20 @@ impl Parser {
         }
     }
 
-    fn parse_primary(&mut self) -> Result<Expr> {
+    fn parse_primary(&mut self) -> ParseResult<Expr> {
         let tok = self.peek().ok_or_else(|| self.err("expected expression"))?;
         match tok.kind {
             TokenKind::StringLiteral | TokenKind::BlobLiteral | TokenKind::Number => {
                 let tok = self.bump();
-                Ok(Expr::Literal { text: tok.text })
+                let kind = match tok.kind {
+                    TokenKind::StringLiteral => LiteralKind::String,
+                    TokenKind::BlobLiteral => LiteralKind::Blob,
+                    _ => LiteralKind::Number,
+                };
+                Ok(Expr::Literal {
+                    text: tok.text,
+                    kind,
+                })
             }
             TokenKind::Param => {
                 let tok = self.bump();
@@ -2550,13 +2608,15 @@ impl Parser {
                 let tok = self.bump();
                 Ok(Expr::Literal {
                     text: tok.text.to_ascii_uppercase(),
+                    kind: LiteralKind::Keyword,
                 })
             }
             TokenKind::Word
                 if tok.text.eq_ignore_ascii_case("CAST")
                     && self.peek_at(1).is_some_and(|n| n.kind == TokenKind::LParen) =>
             {
-                self.bump();
+                let cast_tok = self.bump();
+                let loc = Loc::new(cast_tok.line, cast_tok.col);
                 self.expect_kind(TokenKind::LParen, "'('")?;
                 let expr = self.parse_expr()?;
                 self.expect_word("AS")?;
@@ -2565,6 +2625,7 @@ impl Parser {
                 Ok(Expr::Cast {
                     expr: Box::new(expr),
                     data_type,
+                    loc,
                 })
             }
             TokenKind::Word | TokenKind::QuotedIdent => {

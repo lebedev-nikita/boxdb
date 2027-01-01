@@ -488,3 +488,113 @@ fn fmt_preserves_invalid_file_and_rejects_missing_arguments_or_paths() {
         .unwrap();
     assert!(!missing.status.success());
 }
+
+#[test]
+fn lint_cli_supports_warnings_errors_json_schema_stdin_and_migrations() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+
+    let clean = root.join("clean.sql");
+    std::fs::write(&clean, "CREATE TABLE ok (id INT64 PRIMARY KEY);\n").unwrap();
+    let out = Command::new(BIN)
+        .args(["lint"])
+        .arg(&clean)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let warn_file = root.join("warn.sql");
+    std::fs::write(
+        &warn_file,
+        "CREATE TABLE items (state TEXT CHECK (state IN ('a', 'b')));\n",
+    )
+    .unwrap();
+    let warn_out = Command::new(BIN)
+        .args(["lint"])
+        .arg(&warn_file)
+        .output()
+        .unwrap();
+    assert!(
+        warn_out.status.success(),
+        "warnings should exit 0: {}",
+        String::from_utf8_lossy(&warn_out.stderr)
+    );
+    let warn_stdout = String::from_utf8_lossy(&warn_out.stdout);
+    assert!(warn_stdout.contains("prefer-enum"), "stdout: {warn_stdout}");
+    assert!(warn_stdout.contains(":1:"), "stdout: {warn_stdout}");
+
+    let err_file = root.join("err.sql");
+    std::fs::write(&err_file, "CREATE TABLE bad (n INT);\n").unwrap();
+    let err_json = Command::new(BIN)
+        .args(["lint", "--json"])
+        .arg(&err_file)
+        .output()
+        .unwrap();
+    assert_eq!(err_json.status.code(), Some(1));
+    assert!(
+        err_json.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&err_json.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&err_json.stdout).unwrap();
+    assert_eq!(report["errors"], 1);
+    assert_eq!(report["warnings"], 0);
+    assert_eq!(report["files"], 1);
+    assert_eq!(report["diagnostics"][0]["rule"], "unsupported-type");
+
+    let schema = root.join("schema.yaml");
+    std::fs::write(
+        &schema,
+        "format: boxdb-schema\nversion: 1\ntables:\n  users:\n    columns:\n      id: INTEGER PRIMARY KEY READONLY\n",
+    )
+    .unwrap();
+    let stdin_out = run_stdin(
+        &[
+            "lint",
+            "--stdin",
+            "--stdin-path",
+            "query.sql",
+            "--schema",
+            schema.to_str().unwrap(),
+            "--json",
+        ],
+        "REPLACE INTO users (id) VALUES (1);\n",
+    );
+    assert!(stdin_out.status.success());
+    let stdin_report: serde_json::Value = serde_json::from_slice(&stdin_out.stdout).unwrap();
+    assert_eq!(stdin_report["warnings"], 1);
+    assert_eq!(stdin_report["diagnostics"][0]["path"], "query.sql");
+    assert_eq!(stdin_report["diagnostics"][0]["rule"], "readonly-replace");
+
+    let mig_dir = root.join("migrations");
+    std::fs::create_dir_all(&mig_dir).unwrap();
+    std::fs::write(
+        mig_dir.join("20260101000001_vtab.sql"),
+        "-- migrate:up\nCREATE VIRTUAL TABLE docs USING fts5(body);\n-- migrate:down\nDROP TABLE docs;\n",
+    )
+    .unwrap();
+    let readable = Command::new(BIN)
+        .args(["lint", "--check-down", "--format", "readable"])
+        .arg(&mig_dir)
+        .output()
+        .unwrap();
+    assert_eq!(readable.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&readable.stdout).contains("readable-incompatible"),
+        "{}",
+        String::from_utf8_lossy(&readable.stdout)
+    );
+
+    let no_args = Command::new(BIN).arg("lint").output().unwrap();
+    assert!(!no_args.status.success());
+    let missing = Command::new(BIN)
+        .args(["lint"])
+        .arg(root.join("missing.sql"))
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+}
