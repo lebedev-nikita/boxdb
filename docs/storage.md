@@ -23,7 +23,10 @@ storage is limited to 256 MiB.
 ## Extended schema
 
 The ordinary `__boxdb_columns` table records logical types, their version and
-physical table declarations. Native types are validated by the engine. BoxDB
+physical table declarations. `sqlite_schema` stays standard SQLite `STRICT` SQL
+so unmodified `sqlite3` and Litestream can open and inspect binary databases;
+BoxDB applies native column types and `DECIMAL(p,s)` bounds to SQLite's
+in-memory schema when opening or refreshing a connection. BoxDB
 validates its metadata against the current schema and installs TEMP validators
 for other logical types and native elements in typed arrays. Those
 triggers also validate writes caused by SQL expressions, INSERT SELECT and user
@@ -50,25 +53,26 @@ INTEGER, including SQLite's rowid alias and AUTOINCREMENT behavior.
 The policy applies to table creation through BoxDB. Opening or importing an
 existing database preserves its schema and recognizes legacy integer metadata
 with its original bit widths. Virtual tables retain their SQLite
-module's typing rules. CTAS retains SQLite's inferred physical types; computed
-columns without a supported inferred type become ANY. Extended logical metadata
-is not inferred from SELECT expressions.
+module's typing rules. CTAS retains SQLite's inferred physical and native types
+in `__boxdb_columns` while writing standard SQLite `STRICT` types to
+`sqlite_schema`; computed columns without a supported inferred type become ANY.
+Other extended logical metadata is not inferred from SELECT expressions.
 
 BoxDB's extended type declarations
-are translated into physical types and, where applicable, portable CHECKs:
+are translated into standard SQLite `STRICT` types and portable CHECKs:
 
-| Logical type | SQLite representation |
+| Logical type | SQLite `sqlite_schema` / storage representation |
 | --- | --- |
-| INT8, INT16, INT32 | INTEGER with a range CHECK |
-| UINT8, UINT16, UINT32 | Native declarations; standard INTEGER cells in typed columns and indexes |
-| UINT64 | Native declaration; `Q` tag followed by eight unsigned big-endian bytes |
-| BOOLEAN | INTEGER with a 0/1 CHECK |
-| VARCHAR(n) | TEXT with a length CHECK |
-| ENUM('a','b',...) | TEXT with a membership CHECK and BINARY collation |
-| DOUBLE | REAL with 64-bit floating-point values |
-| BYTEA | BLOB with a storage-class CHECK |
-| DECIMAL, UUID, INSTANT, DATE, TIME, DATETIME, INTERVAL | Single-byte type tag plus BLOB payload interpreted by the patched engine |
-| JSON and typed arrays | JSON text; decimal array elements use strings |
+| INT8, INT16, INT32 | `INTEGER` with a range CHECK |
+| UINT8, UINT16, UINT32 | `INT` with a range CHECK; standard INTEGER cells in typed columns and indexes, restored to unsigned width by the patched engine |
+| UINT64 | `ANY` in `sqlite_schema`; `Q` tag plus eight unsigned big-endian bytes |
+| BOOLEAN | `INTEGER` with a 0/1 CHECK |
+| VARCHAR(n) | `TEXT` with a length CHECK |
+| ENUM('a','b',...) | `TEXT` with a membership CHECK and BINARY collation |
+| DOUBLE | `REAL` with 64-bit floating-point values |
+| BYTEA | `BLOB` with a storage-class CHECK |
+| DECIMAL, UUID, INSTANT, DATE, TIME, DATETIME, INTERVAL | `ANY` in `sqlite_schema`; single-byte type tag plus BLOB payload interpreted by the patched engine (with `DECIMAL(p,s)` bounds enforced by `OP_TypeCheck`) |
+| JSON and typed arrays | `TEXT` holding JSON; decimal array elements use strings |
 
 TIME uses the `h` tag followed by eight unsigned big-endian bytes counting
 microseconds since midnight, from 0 through 86,399,999,999.
@@ -166,6 +170,20 @@ within one SQLite savepoint. Other extended typed declarations apply to main
 database tables; native scalar types also support TEMP and attached tables.
 External schema edits can leave stale metadata, which BoxDB rejects rather than
 silently guessing a new logical schema.
+
+### Upgrading to BoxDB 0.12.0
+
+BoxDB 0.12.0 writes standard SQLite `STRICT` types to `sqlite_schema` (with
+native types and `DECIMAL(p,s)` bounds enforced in memory via `OP_TypeCheck`)
+for unmodified `sqlite3` and Litestream compatibility, verified alongside
+fail-closed test skip enforcement in CI.
+
+**Breaking change:** existing BoxDB database files are not automatically
+migrated to the new `sqlite_schema` format. Existing `DECIMAL(p,s)` schemas
+that still reference the removed `__boxdb_decimal_valid` CHECK function can
+fail on writes, and old schemas with BoxDB-only column type names can still
+fail Litestream. Keep backups before upgrading, export data using the previous
+BoxDB version, and rebuild databases with BoxDB 0.12.0.
 
 ## Readable YAML log
 

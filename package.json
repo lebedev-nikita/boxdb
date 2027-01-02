@@ -13,7 +13,7 @@
     "npm:publish": "bun run scripts/npm/publish.ts",
     "npm:build": "bun run scripts/npm/build.ts",
     "npm:pack": "bun run scripts/npm/pack.ts",
-    "npm:test": "vitest run scripts/npm/smoke.test.ts --testTimeout=60000 --hookTimeout=60000",
+    "npm:test": "python3 tools/run_tests.py vitest -- vitest run scripts/npm/smoke.test.ts --testTimeout=60000 --hookTimeout=60000",
     "npm:check": "tsc -p scripts/npm/tsconfig.json && tsc --noEmit -p packages/cli/tsconfig.json && oxlint scripts/npm packages/cli/src && oxfmt --check scripts/npm packages/cli package.json",
     "build": "bun run --cwd packages/typescript build && bun run --filter \"@boxdb/*-adapter\" build",
     "test": "bun run --cwd packages/typescript test && bun run --filter \"@boxdb/*-adapter\" test",

@@ -28,9 +28,9 @@ Pushing a matching `vX.Y.Z` tag also builds and publishes that version. Ordinary
 branch pushes, pull requests and manual runs without `publish=true` only build
 and verify packages.
 
-The workflow builds native code on all three platforms, assembles all five
-archives, and installs those exact archives on all three platforms with
-Node.js 22 and 24 and Bun.
+The workflow runs the stock SQLite and Litestream compatibility gate alongside
+native builds on all three platforms, assembles all six archives, and installs
+those exact archives on all three platforms with Node.js 22 and 24 and Bun.
 Checks cover SQL, CLI arguments/stdin/errors, adapter queries, Better Auth
 registration and sessions, and bundled licenses.
 

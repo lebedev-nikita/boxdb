@@ -15,9 +15,10 @@ private database. Report vulnerabilities through [SECURITY.md](SECURITY.md).
 
 Install current stable Rust with the `llvm-tools` component
 (`rustup component add llvm-tools`), native build tools and libclang, Go 1.23+
-with cgo, Node.js 22.18+, Bun, Just and Python 3.11+. On macOS, use Xcode
-Command Line Tools; on Debian/Ubuntu, install `build-essential` and
-`libclang-dev`.
+with cgo, Node.js 22.18+, Bun, Just, Python 3.11+, unmodified `sqlite3`, and
+[Litestream](https://litestream.io/install/) (CI pins 0.5.21). On macOS, use
+Xcode Command Line Tools; on Debian/Ubuntu, install `build-essential`,
+`libclang-dev` and `sqlite3`.
 
 ```sh
 git clone https://github.com/lebedev-nikita/boxdb.git
@@ -25,9 +26,10 @@ cd boxdb
 just check
 ```
 
-`just check` verifies Rust, both language clients, adapters and cross-language
-behavior. Run `just --list` for focused commands. Documentation site commands
-and deployment instructions live in [website/README.md](website/README.md).
+`just check` verifies Rust (including unmodified `sqlite3` schema compatibility
+and real Litestream replication/restore), both language clients, adapters and
+cross-language behavior. Run `just --list` for focused commands. Documentation
+site commands and deployment instructions live in [website/README.md](website/README.md).
 
 ## Design rules
 

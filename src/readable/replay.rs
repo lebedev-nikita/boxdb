@@ -236,6 +236,7 @@ impl<'c> Applier<'c> {
             ));
         }
         let types = schema::load(db)?;
+        schema::apply_native_types(db, &types)?;
         schema::install(db, &types)?;
         schema::normalize_arrays(db, &types)?;
         schema::uninstall(db)?;

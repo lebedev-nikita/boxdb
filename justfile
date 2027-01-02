@@ -36,6 +36,7 @@ ts-check: ts-build
 
 ts-test: ts-build
     bun run test
+    python3 tools/run_tests.py python --start-dir tests --pattern 'runner_vitest_e2e.py'
     cd packages/typescript && node .tmp-runtime/runtime.js
     cd packages/typescript && bun run .tmp-runtime/runtime.js
 
@@ -64,12 +65,18 @@ npm-ready: npm-check
 publish-npm:
     gh workflow run npm.yml --repo lebedev-nikita/boxdb --ref main --field publish=true
 
+# Verify stock SQLite schema compatibility and real Litestream replication/restore.
+compat-test:
+    sqlite3 --version
+    litestream version
+    python3 tools/run_tests.py rust -- cargo test --locked --test stock_sqlite --test litestream
+
 # Package and verify the Rust library and both bundled SQLite implementation crates.
 cargo-package:
     cargo package --locked -p boxdb-sqlite-sys -p boxdb-rusqlite -p boxdb
 
 # Publish the Rust crates in dependency order using local Cargo credentials.
-publish-cargo:
+publish-cargo: compat-test
     cargo publish --locked -p boxdb-sqlite-sys -p boxdb-rusqlite -p boxdb
 
 go-check: go-build
@@ -77,15 +84,18 @@ go-check: go-build
     cd packages/go && go vet ./...
 
 go-test: go-build
-    cd packages/go && go test -race -count=1 ./...
+    python3 tools/run_tests.py go --cwd packages/go --allow-skip github.com/lebedev-nikita/boxdb/packages/go::TestCrossLanguageNativeTypes -- go test -race -count=1 ./...
+    python3 tools/run_tests.py python --start-dir tests --pattern 'runner_go_e2e.py'
 
 # Exercise native types across migrations, both clients, and SQLite/YAML conversion.
 client-types-test: ts-build go-build
-    cargo test --locked --test client_types -- --ignored
+    python3 tools/run_tests.py rust -- cargo test --locked --test client_types -- --ignored
 
 check: ts-check ts-test go-check go-test client-types-test
+    sqlite3 --version
+    litestream version
     cargo fmt --all --check
     rustfmt --edition 2024 --check benches/support/workload.rs
     cargo clippy --no-deps --workspace --exclude boxdb-rusqlite --exclude boxdb-sqlite-sys --all-targets --locked -- -D warnings
-    cargo test --locked
-    python3 -m unittest discover -s tests -p 'test_*.py'
+    python3 tools/run_tests.py rust --allow-skip tests/client_types.rs::native_types_survive_migrations_go_typescript_and_file_conversion -- cargo test --locked
+    python3 tools/run_tests.py python --start-dir tests --pattern 'test_*.py'

@@ -1,0 +1,23 @@
+name: Stock SQLite and Litestream compatibility
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  compat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: stable
+      - name: Install SQLite binding build dependency
+        run: sudo apt-get update && sudo apt-get install --yes libclang-dev
+      - name: Install stock SQLite and pinned Litestream
+        uses: ./.github/actions/install-compat-tools
+      - name: Run mandatory stock SQLite and Litestream compatibility tests
+        run: python3 tools/run_tests.py rust -- cargo test --locked --test stock_sqlite --test litestream -- --nocapture

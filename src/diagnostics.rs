@@ -236,6 +236,9 @@ fn check_file(path: &Path, mode: CheckMode) -> Result<CheckReport> {
 }
 
 pub(crate) fn check_connection(db: &Connection, report: &mut CheckReport) {
+    if let Ok(types) = schema::load(db) {
+        let _ = schema::apply_native_types(db, &types);
+    }
     let pragma = if report.mode == CheckMode::Full {
         "integrity_check"
     } else {

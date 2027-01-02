@@ -66,9 +66,14 @@ relevant to the task.
   longer apply fail with `BOXDB_CONFLICT` and their line. See [storage](https://github.com/lebedev-nikita/boxdb/blob/main/docs/storage.md).
   YAML files of BoxDB 0.8 and earlier fail with `BOXDB_FORMAT`; convert them to
   binary with BoxDB 0.8, then back to readable.
-- Keep the standard SQLite file format distinct from SQL compatibility: native
-  values and indexes require BoxDB's patched engine. Use BoxDB's conversion or
-  SQLite backup facilities for live binary databases, accounting for the WAL.
+- Keep `sqlite_schema` compatibility distinct from query/write compatibility:
+  binary files keep standard SQLite `STRICT` schemas readable by unmodified
+  `sqlite3` and Litestream, while native values, indexes and typed writes
+  require BoxDB's patched engine. Use BoxDB's conversion or SQLite backup
+  facilities for live binary databases, accounting for the WAL. Pre-0.12.0
+  database files are not automatically migrated: old `DECIMAL(p,s)` CHECKs can
+  fail on writes and old schemas can still fail Litestream; keep backups and
+  export with the previous version before rebuilding.
 
 ## SQL differences from SQLite
 

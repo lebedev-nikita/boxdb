@@ -1,0 +1,85 @@
+name: Install stock SQLite and pinned Litestream
+description: Install unmodified sqlite3 and checksum-verified Litestream for compatibility tests.
+
+runs:
+  using: composite
+  steps:
+    - name: Install unmodified sqlite3 (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install --yes sqlite3
+
+    - name: Verify unmodified sqlite3
+      shell: bash
+      run: |
+        set -euo pipefail
+        command -v sqlite3
+        sqlite3 --version
+
+    - name: Install pinned Litestream v0.5.21
+      shell: bash
+      env:
+        LITESTREAM_VERSION: "0.5.21"
+      run: |
+        set -euo pipefail
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+          Linux-X64)
+            asset="litestream-${LITESTREAM_VERSION}-linux-x86_64.tar.gz"
+            expected_sha="c6bf22d41d4d33a1b7bdcab72babba74f412d20b3404ac4079dd32902c914cb6"
+            ;;
+          Linux-ARM64)
+            asset="litestream-${LITESTREAM_VERSION}-linux-arm64.tar.gz"
+            expected_sha="9633042e7586712b44412c8e4326175cb27ffd23f44696a2cea82100685be066"
+            ;;
+          macOS-ARM64)
+            asset="litestream-${LITESTREAM_VERSION}-darwin-arm64.tar.gz"
+            expected_sha="9a0de599040b90a68f14c8329a173805ca96093f43d37f9053035299ccca6e03"
+            ;;
+          macOS-X64)
+            asset="litestream-${LITESTREAM_VERSION}-darwin-x86_64.tar.gz"
+            expected_sha="c02a4b7f2d3d733b861f7063224ba56b8a0aba3675cb5b25f4f63b6ca4c1ab51"
+            ;;
+          *)
+            echo "Unsupported platform for pinned Litestream install: ${RUNNER_OS}-${RUNNER_ARCH}" >&2
+            exit 1
+            ;;
+        esac
+
+        work_dir="$(mktemp -d "${RUNNER_TEMP}/litestream.XXXXXX")"
+        bin_dir="${RUNNER_TEMP}/compat-tools/bin"
+        mkdir -p "${bin_dir}"
+
+        url="https://github.com/benbjohnson/litestream/releases/download/v${LITESTREAM_VERSION}/${asset}"
+        archive="${work_dir}/${asset}"
+        curl --fail --show-error --silent --location \
+          --retry 3 --retry-all-errors --retry-delay 2 \
+          --output "${archive}" "${url}"
+
+        if command -v sha256sum >/dev/null 2>&1; then
+          printf '%s  %s\n' "${expected_sha}" "${archive}" | sha256sum --check -
+        else
+          printf '%s  %s\n' "${expected_sha}" "${archive}" | shasum -a 256 -c -
+        fi
+
+        tar -xzf "${archive}" -C "${work_dir}" litestream
+        install -m 0755 "${work_dir}/litestream" "${bin_dir}/litestream"
+        rm -rf "${work_dir}"
+        echo "${bin_dir}" >> "${GITHUB_PATH}"
+
+    - name: Verify pinned Litestream version
+      shell: bash
+      run: |
+        set -euo pipefail
+        command -v litestream
+        actual="$(litestream version | tr -d '\r\n')"
+        echo "litestream version: ${actual}"
+        case "${actual}" in
+          0.5.21|v0.5.21) ;;
+          *)
+            echo "Expected Litestream 0.5.21, got: ${actual}" >&2
+            exit 1
+            ;;
+        esac

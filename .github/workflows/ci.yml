@@ -19,14 +19,19 @@ jobs:
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
       - name: Install SQLite binding build dependency
         run: sudo apt-get update && sudo apt-get install --yes libclang-dev
+      - name: Install stock SQLite and pinned Litestream
+        uses: ./.github/actions/install-compat-tools
       - run: cargo fmt --all --check
       - run: rustfmt --edition 2024 --check benches/support/workload.rs
       - run: cargo clippy --no-deps --workspace --exclude boxdb-rusqlite --exclude boxdb-sqlite-sys --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      - run: >-
+          python3 tools/run_tests.py rust
+          --allow-skip tests/client_types.rs::native_types_survive_migrations_go_typescript_and_file_conversion
+          -- cargo test --locked
       - name: Verify published Rust package contents and dependency chain
         run: cargo package --locked -p boxdb-sqlite-sys -p boxdb-rusqlite -p boxdb
-      - name: Benchmark CLI and performance report contract tests
-        run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Benchmark CLI, performance report, and test runner contract tests
+        run: python3 tools/run_tests.py python --start-dir tests --pattern 'test_*.py'
       - name: Benchmark correctness smoke test
         run: >-
           cargo test --locked --bench sqlite_vs_boxdb --

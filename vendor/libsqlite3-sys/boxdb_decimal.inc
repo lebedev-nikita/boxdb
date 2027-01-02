@@ -268,24 +268,11 @@ static void boxdbDecimalFunction(sqlite3_context *ctx, int op, Mem *a, Mem *b){
   sqlite3VdbeMemRelease(&result);
 }
 
-/* Stored DECIMAL precision checks belong to the engine, including SQL imports. */
-static void boxdbDecimalValidFunc(sqlite3_context *ctx, int argc, sqlite3_value **argv){
-  Mem *value=(Mem*)argv[0];
-  i64 precision, scale;
+/* Validate DECIMAL(precision, scale) bounds inside OP_TypeCheck. */
+static int boxdbDecimalFits(const Mem *value, int precision, int scale){
   int i, whole=0, fraction=0, significantFraction=0, dot=0, leading=1;
-  UNUSED_PARAMETER(argc);
-  if( value->flags & MEM_Null ){ sqlite3_result_int(ctx,1); return; }
-  precision=sqlite3_value_int64(argv[1]);
-  scale=sqlite3_value_int64(argv[2]);
-  if( sqlite3_value_type(argv[1])!=SQLITE_INTEGER || sqlite3_value_type(argv[2])!=SQLITE_INTEGER
-      || precision<1 || precision>1000 || scale<0 || scale>precision ){
-    sqlite3_result_error(ctx,"invalid DECIMAL precision/scale",-1);
-    return;
-  }
-  if( !boxdbIsDecimal(value) ){
-    sqlite3_result_error(ctx,"invalid DECIMAL value",-1);
-    return;
-  }
+  if( value->flags & MEM_Null ) return 1;
+  if( !boxdbIsDecimal(value) ) return 0;
   i=1;
   if( value->z[i]=='-' || value->z[i]=='+' ) i++;
   for(; i<value->n; i++){
@@ -299,9 +286,7 @@ static void boxdbDecimalValidFunc(sqlite3_context *ctx, int argc, sqlite3_value 
       if( !leading ) whole++;
     }
   }
-  if( whole>precision-scale || significantFraction>scale ){
-    sqlite3_result_error(ctx,"DECIMAL precision or scale overflow",-1);
-  }else sqlite3_result_int(ctx,1);
+  return whole<=precision-scale && significantFraction<=scale;
 }
 
 static int boxdbConcat(Mem *out, Mem *a, Mem *b, u8 enc){

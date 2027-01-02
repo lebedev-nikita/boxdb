@@ -91,6 +91,7 @@ pub struct Database {
     format: Option<Format>,
     readable: Option<storage::ReadableFile>,
     types: RefCell<schema::Types>,
+    non_main_types: RefCell<std::collections::BTreeMap<(String, String, String), Type>>,
     result_types: RefCell<HashMap<String, Rc<[Option<Type>]>>>,
     pager_version: Cell<u32>,
     validation_dirty: Cell<bool>,
@@ -209,6 +210,7 @@ impl Database {
         // A concurrent commit after this snapshot will invalidate its markers.
         let snapshot = connection.unchecked_transaction()?;
         let types = schema::load(&connection)?;
+        schema::apply_native_types(&connection, &types)?;
         schema::install(&connection, &types)?;
         let schema_version =
             connection.query_row("PRAGMA main.schema_version", [], |r| r.get(0))?;
@@ -221,6 +223,7 @@ impl Database {
             format: None,
             readable: None,
             types: RefCell::new(types),
+            non_main_types: RefCell::new(std::collections::BTreeMap::new()),
             result_types: RefCell::new(HashMap::new()),
             pager_version: Cell::new(pager_version),
             validation_dirty: Cell::new(false),
@@ -398,6 +401,7 @@ impl Database {
             return Err(Error::new(format!("invalid source database: {check}")));
         }
         let types = schema::load(&transaction)?;
+        schema::apply_native_types(&transaction, &types)?;
         schema::validate_all(&transaction, &types)?;
         if transaction
             .prepare("PRAGMA foreign_key_check")?
@@ -434,6 +438,113 @@ impl Database {
         }
         result
     }
+    fn apply_all_native_types(&self) -> Result<()> {
+        let mut changed = false;
+        for ((table, column), ty) in self.types.borrow().iter() {
+            if schema::apply_column_type(&self.connection, "main", table, column, ty)? {
+                changed = true;
+            }
+        }
+        for ((schema_name, table, column), ty) in self.non_main_types.borrow().iter() {
+            if schema::apply_column_type(&self.connection, schema_name, table, column, ty)? {
+                changed = true;
+            }
+        }
+        if changed {
+            self.connection.flush_prepared_statement_cache();
+        }
+        Ok(())
+    }
+    fn prune_non_main_types(&self) -> Result<()> {
+        let mut non_main = self.non_main_types.borrow_mut();
+        if non_main.is_empty() {
+            return Ok(());
+        }
+        let mut keep = std::collections::BTreeMap::new();
+        for ((schema_name, table, column), ty) in non_main.iter() {
+            let exists: bool = self.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_xinfo(?1, ?2) WHERE name=?3 COLLATE NOCASE)",
+                rusqlite::params![table, schema_name, column],
+                |r| r.get(0),
+            )?;
+            if exists {
+                keep.insert(
+                    (schema_name.clone(), table.clone(), column.clone()),
+                    ty.clone(),
+                );
+            }
+        }
+        *non_main = keep;
+        Ok(())
+    }
+    fn save_non_main_declaration(&self, declaration: &schema::Declaration) {
+        let mut non_main = self.non_main_types.borrow_mut();
+        let schema_name = declaration.schema.to_ascii_lowercase();
+        for (column, ty) in &declaration.columns {
+            if ty.native_kind().is_some() {
+                non_main.insert(
+                    (
+                        schema_name.clone(),
+                        declaration.table.clone(),
+                        column.clone(),
+                    ),
+                    ty.clone(),
+                );
+            }
+        }
+    }
+    fn save_non_main_alteration(&self, change: &schema::Alteration) {
+        use sqlparser::ast::AlterTableOperation;
+        let mut non_main = self.non_main_types.borrow_mut();
+        let schema_name = change.schema.to_ascii_lowercase();
+        let mut table = change.table.clone();
+        for op in &change.changes {
+            match op {
+                AlterTableOperation::RenameTable { table_name } => {
+                    let new = table_name.0.last().unwrap().value.clone();
+                    let moved: Vec<_> = non_main
+                        .iter()
+                        .filter(|((s, t, _), _)| {
+                            s == &schema_name && t.eq_ignore_ascii_case(&table)
+                        })
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect();
+                    for (k, v) in moved {
+                        non_main.remove(&k);
+                        non_main.insert((k.0, new.clone(), k.2), v);
+                    }
+                    table = new;
+                }
+                AlterTableOperation::RenameColumn {
+                    old_column_name,
+                    new_column_name,
+                } => {
+                    let moved: Vec<_> = non_main
+                        .iter()
+                        .filter(|((s, t, c), _)| {
+                            s == &schema_name
+                                && t.eq_ignore_ascii_case(&table)
+                                && c.eq_ignore_ascii_case(&old_column_name.value)
+                        })
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect();
+                    for (k, v) in moved {
+                        non_main.remove(&k);
+                        non_main.insert((k.0, k.1, new_column_name.value.clone()), v);
+                    }
+                }
+                _ => (),
+            }
+        }
+        for (column, ty) in &change.columns {
+            if ty.native_kind().is_some() {
+                non_main.insert(
+                    (schema_name.clone(), table.clone(), column.clone()),
+                    ty.clone(),
+                );
+            }
+        }
+    }
     fn refresh_types(&self, force: bool) -> Result<()> {
         let version = self
             .connection
@@ -443,6 +554,8 @@ impl Database {
             let types = schema::load(&self.connection)?;
             self.types.replace(types);
             self.result_types.borrow_mut().clear();
+            self.prune_non_main_types()?;
+            self.apply_all_native_types()?;
             // Recreated tables can have identical logical types while losing
             // their connection-local triggers, so schema identity matters too.
             self.validation_dirty.set(true);
@@ -778,7 +891,7 @@ impl Database {
         }
         let keyword = keyword.to_ascii_uppercase();
         let declaration = schema::declaration(sql)?;
-        if let Some(declaration) = declaration {
+        if let Some(mut declaration) = declaration {
             if declaration
                 .table
                 .to_ascii_lowercase()
@@ -815,7 +928,11 @@ impl Database {
                 for column in &declaration.readonly {
                     schema::readonly::declare(&self.connection, &declaration.table, column)?;
                 }
-                schema::save(&self.connection, &declaration)?;
+                if declaration.schema.eq_ignore_ascii_case("main") {
+                    schema::save(&self.connection, &declaration)?;
+                } else {
+                    self.save_non_main_declaration(&declaration);
+                }
                 self.refresh(true)?;
                 if let Some(file) = &self.readable {
                     file.after_schema(&self.connection, &self.types.borrow(), None)?;
@@ -902,12 +1019,16 @@ impl Database {
         let result = self
             .run(sql, params, typed)
             .map(|result| if ddl { empty() } else { result });
-        // VACUUM may renumber rowids without preupdate notifications.
-        if keyword == "VACUUM"
-            && result.is_ok()
-            && let Some(file) = &self.readable
-        {
-            file.reset();
+        // VACUUM may renumber rowids without preupdate notifications and reloads
+        // SQLite's in-memory schema, so re-apply native column types afterward.
+        if keyword == "VACUUM" && result.is_ok() {
+            if let Some(file) = &self.readable {
+                file.reset();
+            }
+            self.refresh(true)?;
+        }
+        if keyword == "DETACH" && result.is_ok() {
+            self.prune_non_main_types()?;
         }
         let result = match result {
             Err(error) => {
@@ -949,15 +1070,29 @@ impl Database {
                     for column in &change.readonly {
                         schema::readonly::declare(&self.connection, &change.table, column)?;
                     }
-                    schema::save_alteration(&self.connection, change)?;
-                    if !change.columns.is_empty() {
-                        let types = schema::load(&self.connection)?;
-                        schema::validate_all(&self.connection, &types)?;
+                    if change.is_main() {
+                        schema::save_alteration(&self.connection, change)?;
+                    } else {
+                        self.save_non_main_alteration(change);
                     }
                 }
                 schema::cleanup(&self.connection)?;
                 schema::configure_codec(&self.connection, false)?;
                 self.refresh(true)?;
+                if let Some(change) = &alteration
+                    && !change.columns.is_empty()
+                {
+                    if change.is_main() {
+                        schema::validate_all(&self.connection, &self.types.borrow())?;
+                    } else {
+                        schema::validate_schema_columns(
+                            &self.connection,
+                            &change.schema,
+                            &change.table,
+                            &change.columns,
+                        )?;
+                    }
+                }
                 if alteration.as_ref().is_some_and(|a| !a.columns.is_empty()) {
                     schema::normalize_arrays(&self.connection, &self.types.borrow())?;
                 }
@@ -1097,6 +1232,11 @@ impl Database {
             .cloned()
             .map(decimal::WireValue::new)
             .collect();
+        if self.format == Some(Format::Binary)
+            && storage::data_version(&self.connection)? != self.pager_version.get()
+        {
+            self.refresh_read_metadata(false)?;
+        }
         let mut statement = self.connection.prepare_cached(sql)?;
         let before = self.connection.total_changes();
         let readonly = statement.readonly();
