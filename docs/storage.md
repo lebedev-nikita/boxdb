@@ -171,6 +171,20 @@ database tables; native scalar types also support TEMP and attached tables.
 External schema edits can leave stale metadata, which BoxDB rejects rather than
 silently guessing a new logical schema.
 
+### Upgrading to BoxDB 0.12.0
+
+BoxDB 0.12.0 writes standard SQLite `STRICT` types to `sqlite_schema` (with
+native types and `DECIMAL(p,s)` bounds enforced in memory via `OP_TypeCheck`)
+for unmodified `sqlite3` and Litestream compatibility, verified alongside
+fail-closed test skip enforcement in CI.
+
+**Breaking change:** existing BoxDB database files are not automatically
+migrated to the new `sqlite_schema` format. Existing `DECIMAL(p,s)` schemas
+that still reference the removed `__boxdb_decimal_valid` CHECK function can
+fail on writes, and old schemas with BoxDB-only column type names can still
+fail Litestream. Keep backups before upgrading, export data using the previous
+BoxDB version, and rebuild databases with BoxDB 0.12.0.
+
 ## Readable YAML log
 
 [The readable codec](../src/readable.rs) stores a database as a log: a header

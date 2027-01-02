@@ -70,7 +70,10 @@ relevant to the task.
   binary files keep standard SQLite `STRICT` schemas readable by unmodified
   `sqlite3` and Litestream, while native values, indexes and typed writes
   require BoxDB's patched engine. Use BoxDB's conversion or SQLite backup
-  facilities for live binary databases, accounting for the WAL.
+  facilities for live binary databases, accounting for the WAL. Pre-0.12.0
+  database files are not automatically migrated: old `DECIMAL(p,s)` CHECKs can
+  fail on writes and old schemas can still fail Litestream; keep backups and
+  export with the previous version before rebuilding.
 
 ## SQL differences from SQLite
 

@@ -359,10 +359,44 @@ jobs:
           sha256sum --check SHA256SUMS
       - name: Upload a draft release
         run: |
+          notes_file="$(mktemp)"
+          trap 'rm -f "$notes_file"' EXIT
+          python3 - "$BOXDB_RELEASE_VERSION" "$notes_file" <<'PY'
+          import sys
+          from pathlib import Path
+
+          version, notes_path = sys.argv[1], Path(sys.argv[2])
+          base = (
+              "Extended SQLite client with typed columns, ordinary SQLite binary files, "
+              "and Git-friendly YAML log storage. Use original Litestream for replication. "
+              "Experimental."
+          )
+          version_notes = {
+              "0.12.0": (
+                  f"{base}\n\n"
+                  "## Changes\n\n"
+                  "- Store standard SQLite `STRICT` column types in `sqlite_schema` and apply "
+                  "native types and `DECIMAL(p,s)` bounds in memory via `OP_TypeCheck`, so new "
+                  "binary databases open cleanly in unmodified `sqlite3` and Litestream.\n"
+                  "- Add real stock `sqlite3` and pinned Litestream 0.5.21 compatibility tests "
+                  "and CI/release gates.\n"
+                  "- Enforce fail-closed test skip guards across Rust, Go, TypeScript, and "
+                  "Python test suites.\n\n"
+                  "## Breaking changes\n\n"
+                  "- Existing BoxDB database files are not automatically migrated to the new "
+                  "`sqlite_schema` format. Existing `DECIMAL(p,s)` schemas that still call the "
+                  "removed `__boxdb_decimal_valid` CHECK function can fail on writes, and old "
+                  "schemas with BoxDB-only column type names can still fail Litestream.\n"
+                  "- Keep backups before upgrading, export data using the previous BoxDB "
+                  "version, and rebuild databases with BoxDB 0.12.0.\n"
+              ),
+          }
+          notes_path.write_text(version_notes.get(version, f"{base}\n"), encoding="utf-8")
+          PY
           gh release create "v$BOXDB_RELEASE_VERSION" release-assets/* \
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "BoxDB $BOXDB_RELEASE_VERSION" \
-            --notes 'Extended SQLite client with typed columns, ordinary SQLite binary files, and Git-friendly YAML log storage. Use original Litestream for replication. Experimental.'
+            --notes-file "$notes_file"
       - name: Publish only the complete verified draft
         run: |
           python3 <<'PY'
