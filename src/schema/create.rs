@@ -158,17 +158,15 @@ fn column(tokens: &[Token]) -> Result<Column> {
         }
     }
     let logical = translate_column(&mut definition)?;
-    if ![
-        "INT", "INTEGER", "REAL", "TEXT", "BLOB", "ANY", "DECIMAL", "UUID", "INSTANT", "DATE",
-        "TIME", "DATETIME", "INTERVAL", "UINT8", "UINT16", "UINT32", "UINT64",
-    ]
-    .iter()
-    .any(|native| {
-        definition
-            .data_type
-            .to_string()
-            .eq_ignore_ascii_case(native)
-    }) {
+    if !["INT", "INTEGER", "REAL", "TEXT", "BLOB", "ANY"]
+        .iter()
+        .any(|native| {
+            definition
+                .data_type
+                .to_string()
+                .eq_ignore_ascii_case(native)
+        })
+    {
         return Err(Error::new(format!(
             "unsupported column type for {name}: {}",
             definition.data_type
@@ -246,14 +244,10 @@ pub(super) fn addition(sql: &str) -> Result<Option<Alteration>> {
         ));
     }
     Ok(Some(Alteration {
-        main,
+        schema,
         sql: format!("{} {definition}", render(&tokens[..position])),
         table,
-        columns: if main {
-            logical.into_iter().collect()
-        } else {
-            vec![]
-        },
+        columns: logical.into_iter().collect(),
         readonly: readonly.into_iter().collect(),
         changes: vec![],
     }))
@@ -358,14 +352,12 @@ pub(super) fn declaration(sql: &str) -> Result<Option<Declaration>> {
             "READONLY columns require main database tables".into(),
         ));
     }
-    if !schema.eq_ignore_ascii_case("main") {
-        // Native decimals carry their identity and constraints in SQLite.
-        columns.retain(|(_, ty)| ty.native_kind().is_none());
-        if !columns.is_empty() {
-            return Err(Error::new(
-                "extended types require main database tables".into(),
-            ));
-        }
+    if !schema.eq_ignore_ascii_case("main")
+        && columns.iter().any(|(_, ty)| ty.native_kind().is_none())
+    {
+        return Err(Error::new(
+            "extended types require main database tables".into(),
+        ));
     }
     let mut without_rowid = false;
     while position < tokens.len() {
@@ -404,7 +396,7 @@ pub(super) fn declaration(sql: &str) -> Result<Option<Declaration>> {
 }
 
 impl Declaration {
-    pub fn execute(&self, db: &Connection) -> Result<()> {
+    pub fn execute(&mut self, db: &Connection) -> Result<()> {
         db.execute_batch(&self.sql)?;
         if !self.select {
             return Ok(());
@@ -441,24 +433,62 @@ impl Declaration {
             super::quote(&self.table)
         );
         let source = format!("{}.{}", super::quote(&self.schema), super::quote(&scratch));
+        let mut inferred_native = vec![];
         let definitions = columns
             .iter()
             .map(|(name, datatype)| {
-                let datatype = match datatype.to_ascii_uppercase().as_str() {
-                    "INT" | "INTEGER" => "INT",
-                    "REAL" => "REAL",
-                    "TEXT" => "TEXT",
-                    "BLOB" => "BLOB",
-                    "DECIMAL" => "DECIMAL",
-                    "UUID" => "UUID",
-                    "INSTANT" => "INSTANT",
-                    "DATE" => "DATE",
-                    "TIME" => "TIME",
-                    "DATETIME" => "DATETIME",
-                    "INTERVAL" => "INTERVAL",
-                    _ => "ANY",
-                };
-                format!("{} {datatype}", super::quote(name))
+                let quoted = super::quote(name);
+                match datatype.to_ascii_uppercase().as_str() {
+                    "INT" | "INTEGER" => format!("{quoted} INT"),
+                    "REAL" => format!("{quoted} REAL"),
+                    "TEXT" => format!("{quoted} TEXT"),
+                    "BLOB" => format!("{quoted} BLOB"),
+                    "DECIMAL" => {
+                        inferred_native.push((name.clone(), Type::Decimal(None)));
+                        format!("{quoted} ANY")
+                    }
+                    "UUID" => {
+                        inferred_native.push((name.clone(), Type::Uuid));
+                        format!("{quoted} ANY")
+                    }
+                    "INSTANT" => {
+                        inferred_native.push((name.clone(), Type::Instant));
+                        format!("{quoted} ANY")
+                    }
+                    "DATE" => {
+                        inferred_native.push((name.clone(), Type::Date));
+                        format!("{quoted} ANY")
+                    }
+                    "TIME" => {
+                        inferred_native.push((name.clone(), Type::Time));
+                        format!("{quoted} ANY")
+                    }
+                    "DATETIME" => {
+                        inferred_native.push((name.clone(), Type::DateTime));
+                        format!("{quoted} ANY")
+                    }
+                    "INTERVAL" => {
+                        inferred_native.push((name.clone(), Type::Interval));
+                        format!("{quoted} ANY")
+                    }
+                    "UINT8" => {
+                        inferred_native.push((name.clone(), Type::Uint8));
+                        format!("{quoted} INT CHECK ({quoted} BETWEEN 0 AND 255)")
+                    }
+                    "UINT16" => {
+                        inferred_native.push((name.clone(), Type::Uint16));
+                        format!("{quoted} INT CHECK ({quoted} BETWEEN 0 AND 65535)")
+                    }
+                    "UINT32" => {
+                        inferred_native.push((name.clone(), Type::Uint32));
+                        format!("{quoted} INT CHECK ({quoted} BETWEEN 0 AND 4294967295)")
+                    }
+                    "UINT64" => {
+                        inferred_native.push((name.clone(), Type::Uint64));
+                        format!("{quoted} ANY")
+                    }
+                    _ => format!("{quoted} ANY"),
+                }
             })
             .collect::<Vec<_>>()
             .join(",");
@@ -473,7 +503,17 @@ impl Declaration {
             .unwrap_or_default();
         // CTAS has no indexes. If all aliases are shadowed, its plain table scan
         // retains insertion order without sorting a user-defined rowid column.
-        db.execute_batch(&format!("ALTER TABLE {target} RENAME TO {}; CREATE TABLE {target}({definitions}) STRICT; INSERT INTO {target} SELECT * FROM {source}{order}; DROP TABLE {source}", super::quote(&scratch)))?;
+        db.execute_batch(&format!(
+            "ALTER TABLE {target} RENAME TO {}; CREATE TABLE {target}({definitions}) STRICT;",
+            super::quote(&scratch)
+        ))?;
+        for (column, ty) in &inferred_native {
+            super::apply_column_type(db, &self.schema, &self.table, column, ty)?;
+        }
+        db.execute_batch(&format!(
+            "INSERT INTO {target} SELECT * FROM {source}{order}; DROP TABLE {source}"
+        ))?;
+        self.columns.extend(inferred_native);
         Ok(())
     }
 }

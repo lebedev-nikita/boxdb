@@ -170,27 +170,22 @@ pub(crate) fn translate_column(column: &mut ColumnDef) -> Result<Option<Type>> {
         }
         let storage = match ty {
             Type::Int8 | Type::Int16 | Type::Int32 | Type::Boolean => "INTEGER",
-            Type::Decimal(_) => "DECIMAL",
-            Type::Uuid => "UUID",
-            Type::Uint8 => "UINT8",
-            Type::Uint16 => "UINT16",
-            Type::Uint32 => "UINT32",
-            Type::Uint64 => "UINT64",
-            Type::Instant => "INSTANT",
-            Type::Date => "DATE",
-            Type::Time => "TIME",
-            Type::DateTime => "DATETIME",
-            Type::Interval => "INTERVAL",
+            Type::Uint8 | Type::Uint16 | Type::Uint32 => "INT",
+            Type::Decimal(_)
+            | Type::Uuid
+            | Type::Uint64
+            | Type::Instant
+            | Type::Date
+            | Type::Time
+            | Type::DateTime
+            | Type::Interval => "ANY",
             Type::Bytea => "BLOB",
             _ => "TEXT",
         };
         column.data_type = DataType::Custom(ObjectName(vec![Ident::new(storage)]), vec![]);
-        // Store constraints in the schema; decimal precision is checked by the engine.
+        // Store standard SQLite CHECK constraints in sqlite_schema; native types
+        // and DECIMAL precision/scale live in BoxDB metadata and OP_TypeCheck.
         let check = match &ty {
-            Type::Decimal(Some((precision, scale))) => Some(format!(
-                "__boxdb_decimal_valid({},{precision},{scale})",
-                quote(&column.name.value)
-            )),
             Type::Int8 => Some(format!(
                 "{} BETWEEN -128 AND 127",
                 quote(&column.name.value)
@@ -260,12 +255,17 @@ pub(crate) fn declaration(sql: &str) -> Result<Option<Declaration>> {
 }
 
 pub(crate) struct Alteration {
-    main: bool,
+    pub schema: String,
     pub sql: String,
     pub table: String,
     pub columns: Vec<(String, Type)>,
     pub readonly: Vec<String>,
-    changes: Vec<AlterTableOperation>,
+    pub changes: Vec<AlterTableOperation>,
+}
+impl Alteration {
+    pub(crate) fn is_main(&self) -> bool {
+        self.schema.eq_ignore_ascii_case("main")
+    }
 }
 pub(crate) fn alteration(sql: &str) -> Result<Option<Alteration>> {
     if let Some(addition) = create::addition(sql)? {
@@ -283,7 +283,11 @@ pub(crate) fn alteration(sql: &str) -> Result<Option<Alteration>> {
     else {
         return Ok(None);
     };
-    let main = main_name(name).is_some();
+    let schema = if name.0.len() == 2 {
+        name.0[0].value.clone()
+    } else {
+        "main".into()
+    };
     for operation in operations {
         if let AlterTableOperation::RenameColumn {
             new_column_name, ..
@@ -299,7 +303,7 @@ pub(crate) fn alteration(sql: &str) -> Result<Option<Alteration>> {
         .value
         .clone();
     Ok(Some(Alteration {
-        main,
+        schema,
         sql: sql.into(),
         table,
         columns: vec![],
@@ -308,7 +312,7 @@ pub(crate) fn alteration(sql: &str) -> Result<Option<Alteration>> {
     }))
 }
 pub(crate) fn save_alteration(db: &Connection, change: &Alteration) -> Result<()> {
-    if !change.main {
+    if !change.is_main() {
         return Ok(());
     }
     let exists: bool = db.query_row(
@@ -414,7 +418,7 @@ pub(crate) fn load(db: &Connection) -> Result<Types> {
             .with_code("BOXDB_METADATA"));
         }
         let exists: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_xinfo(?1) WHERE name=?2)",
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_xinfo(?1, 'main') WHERE name=?2)",
             rusqlite::params![table, column],
             |r| r.get(0),
         )?;
@@ -426,15 +430,24 @@ pub(crate) fn load(db: &Connection) -> Result<Types> {
         }
         let ty: Type = serde_json::from_str(&text)
             .map_err(|error| Error::validation(error).with_code("BOXDB_METADATA"))?;
-        if matches!(ty, Type::Decimal(_)) {
+        if let Some(kind) = ty.native_kind() {
             let physical: String = db.query_row(
-                "SELECT type FROM pragma_table_xinfo(?1) WHERE name=?2",
+                "SELECT type FROM pragma_table_xinfo(?1, 'main') WHERE name=?2",
                 rusqlite::params![table, column],
                 |row| row.get(0),
             )?;
-            if !physical.eq_ignore_ascii_case("DECIMAL") {
+            let expected_storage = match kind {
+                libsqlite3_sys::native::Kind::Uint8
+                | libsqlite3_sys::native::Kind::Uint16
+                | libsqlite3_sys::native::Kind::Uint32 => "INT",
+                _ => "ANY",
+            };
+            let native_name = native_type_name(kind);
+            if !physical.eq_ignore_ascii_case(expected_storage)
+                && !physical.eq_ignore_ascii_case(native_name)
+            {
                 return Err(Error::new(format!(
-                    "native DECIMAL requires DECIMAL storage: {table}.{column}"
+                    "native {native_name} requires {expected_storage} storage: {table}.{column}"
                 )));
             }
         }
@@ -443,6 +456,75 @@ pub(crate) fn load(db: &Connection) -> Result<Types> {
         types.insert((table, column), ty);
     }
     Ok(types)
+}
+fn native_type_name(kind: libsqlite3_sys::native::Kind) -> &'static str {
+    use libsqlite3_sys::native::Kind;
+    match kind {
+        Kind::Decimal => "DECIMAL",
+        Kind::Uuid => "UUID",
+        Kind::Instant => "INSTANT",
+        Kind::Date => "DATE",
+        Kind::DateTime => "DATETIME",
+        Kind::Interval => "INTERVAL",
+        Kind::Uint8 => "UINT8",
+        Kind::Uint16 => "UINT16",
+        Kind::Uint32 => "UINT32",
+        Kind::Uint64 => "UINT64",
+        Kind::Time => "TIME",
+    }
+}
+pub(crate) fn apply_column_type(
+    db: &Connection,
+    schema: &str,
+    table: &str,
+    column: &str,
+    ty: &Type,
+) -> Result<bool> {
+    let Some(kind) = ty.native_kind() else {
+        return Ok(false);
+    };
+    let (precision, scale) = match ty {
+        Type::Decimal(Some((p, s))) => (*p as i32, *s as i32),
+        _ => (0, 0),
+    };
+    let schema_c = std::ffi::CString::new(schema)
+        .map_err(|error| Error::new("schema name contains NUL".into()).with_source(error))?;
+    let table_c = std::ffi::CString::new(table)
+        .map_err(|error| Error::new("table name contains NUL".into()).with_source(error))?;
+    let column_c = std::ffi::CString::new(column)
+        .map_err(|error| Error::new("column name contains NUL".into()).with_source(error))?;
+    // SAFETY: connection handle is live and all strings are valid NUL-terminated CStrings.
+    let rc = unsafe {
+        libsqlite3_sys::sqlite3_boxdb_set_column_type(
+            db.handle(),
+            schema_c.as_ptr(),
+            table_c.as_ptr(),
+            column_c.as_ptr(),
+            kind as i32,
+            precision,
+            scale,
+        )
+    };
+    match rc {
+        rusqlite::ffi::SQLITE_OK => Ok(false),
+        rusqlite::ffi::SQLITE_ROW => Ok(true),
+        other => Err(Error::sqlite(
+            other,
+            format!("failed to apply native column type on {schema}.{table}.{column}"),
+        )),
+    }
+}
+pub(crate) fn apply_native_types(db: &Connection, types: &Types) -> Result<()> {
+    let mut changed = false;
+    for ((table, column), ty) in types {
+        if apply_column_type(db, "main", table, column, ty)? {
+            changed = true;
+        }
+    }
+    if changed {
+        db.flush_prepared_statement_cache();
+    }
+    Ok(())
 }
 pub(crate) fn cleanup(db: &Connection) -> Result<()> {
     if db.query_row(
@@ -700,6 +782,26 @@ pub(crate) fn validate_all(db: &Connection, types: &Types) -> Result<()> {
     for ((table, column), ty) in types {
         let mut statement =
             db.prepare(&format!("SELECT {} FROM {}", quote(column), quote(table)))?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            decode(ty, row.get(0)?)?;
+        }
+    }
+    Ok(())
+}
+pub(crate) fn validate_schema_columns(
+    db: &Connection,
+    schema: &str,
+    table: &str,
+    columns: &[(String, Type)],
+) -> Result<()> {
+    for (column, ty) in columns {
+        let mut statement = db.prepare(&format!(
+            "SELECT {} FROM {}.{}",
+            quote(column),
+            quote(schema),
+            quote(table)
+        ))?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             decode(ty, row.get(0)?)?;

@@ -39,8 +39,10 @@ formats. Public Rust values and serialization form the other integration boundar
 ## Engine integration
 
 `boxdb_decimal.inc` integrates decimal affinity, arithmetic, comparison, casts,
-and value accessors into SQLite. The internal decimal precision checker is a
-built-in, so saved schemas can be restored directly through this engine. `boxdb_aggregate.inc` implements exact decimal and interval accumulators. `src/decimal.rs` provides bounded arbitrary-precision arithmetic
+and value accessors into SQLite. `sqlite3_boxdb_set_column_type` applies native
+column types and `DECIMAL(p,s)` bounds to SQLite's in-memory `Table` columns so
+`sqlite_schema` remains standard SQLite `STRICT` SQL while `OP_TypeCheck`
+enforces native types and decimal precision/scale. `boxdb_aggregate.inc` implements exact decimal and interval accumulators. `src/decimal.rs` provides bounded arbitrary-precision arithmetic
 using BigDecimal and BigInt. This fork requires Rust's standard library and the
 bundled build. System SQLite, SQLCipher, Gecko, and loadable-extension builds are
 rejected instead of silently dropping native decimal support.

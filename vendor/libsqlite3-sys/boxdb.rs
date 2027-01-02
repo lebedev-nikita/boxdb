@@ -39,6 +39,10 @@ pub fn source(out_dir: &str) -> PathBuf {
     };
     replace("unsigned eCType :4;", "unsigned eCType :5;");
     replace(
+        "  u16 colFlags;         /* Boolean properties.  See COLFLAG_ defines below */",
+        "  u16 colFlags;         /* Boolean properties.  See COLFLAG_ defines below */\n  u16 boxdbPrecision;   /* BoxDB DECIMAL precision (0 = unconstrained) */\n  u16 boxdbScale;       /* BoxDB DECIMAL scale */",
+    );
+    replace(
         "#define SQLITE_AFF_DEFER",
         &format!(
             "{}\n#define SQLITE_AFF_DEFER",
@@ -119,7 +123,26 @@ pub fn source(out_dir: &str) -> PathBuf {
                 .join(",\n")
         ),
     );
-    replace("      switch( aCol[i].eCType ){\n        case COLTYPE_BLOB:", &format!("      switch( aCol[i].eCType ){{\n{}\n        case COLTYPE_BLOB:",types.iter().map(|t|format!("        case COLTYPE_{}: {{ if( boxdbKind(pIn1)!={} ) goto vdbe_type_error; break; }}",t.name,t.kind as u8)).collect::<Vec<_>>().join("\n")));
+    replace(
+        "      switch( aCol[i].eCType ){\n        case COLTYPE_BLOB:",
+        &format!(
+            "      switch( aCol[i].eCType ){{\n{}\n        case COLTYPE_BLOB:",
+            types
+                .iter()
+                .map(|t| {
+                    if t.kind == native_types::Kind::Decimal {
+                        "        case COLTYPE_DECIMAL: { if( boxdbKind(pIn1)!=1 ) goto vdbe_type_error; if( aCol[i].boxdbPrecision && !boxdbDecimalFits(pIn1, aCol[i].boxdbPrecision, aCol[i].boxdbScale) ){ sqlite3VdbeError(p, \"DECIMAL precision or scale overflow\"); rc = SQLITE_CONSTRAINT_CHECK; goto abort_due_to_error; } break; }".to_string()
+                    } else {
+                        format!(
+                            "        case COLTYPE_{}: {{ if( boxdbKind(pIn1)!={} ) goto vdbe_type_error; break; }}",
+                            t.name, t.kind as u8
+                        )
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        ),
+    );
     replace(
         "               0x14     /* TEXT */",
         &format!(
@@ -279,7 +302,7 @@ pub fn source(out_dir: &str) -> PathBuf {
     );
     replace(
         "SQLITE_API const void *sqlite3_column_blob(sqlite3_stmt *pStmt, int i){",
-        "SQLITE_API const void *sqlite3_boxdb_value_blob(sqlite3_value *pVal){\n  Mem *m=(Mem*)pVal;\n  if( boxdbKind(m) || boxdbIsBytea(m) ){\n    if( (m->flags & MEM_Zero) && sqlite3VdbeMemExpandBlob(m) ) return 0;\n    m->flags &= ~MEM_BoxdbText; return m->z;\n  }\n  return sqlite3_value_blob(pVal);\n}\nSQLITE_API int sqlite3_boxdb_value_bytes(sqlite3_value *pVal){\n  Mem *m=(Mem*)pVal;\n  return (boxdbKind(m) || boxdbIsBytea(m)) && !(m->flags & MEM_BoxdbText) ? m->n+((m->flags & MEM_Zero) ? m->u.nZero : 0) : sqlite3_value_bytes(pVal);\n}\nSQLITE_API const void *sqlite3_boxdb_column_blob(sqlite3_stmt *pStmt, int i){\n  Mem *m=columnMem(pStmt,i); const void *val;\n  if( boxdbKind(m) || boxdbIsBytea(m) ){\n    if( (m->flags & MEM_Zero) && sqlite3VdbeMemExpandBlob(m) ) val=0;\n    else { m->flags &= ~MEM_BoxdbText; val=m->z; }\n  }else val=sqlite3_value_blob(m);\n  columnMallocFailure(pStmt); return val;\n}\nSQLITE_API int sqlite3_boxdb_column_bytes(sqlite3_stmt *pStmt, int i){\n  Mem *m=columnMem(pStmt,i);\n  int val=(boxdbKind(m) || boxdbIsBytea(m)) && !(m->flags & MEM_BoxdbText) ? m->n+((m->flags & MEM_Zero) ? m->u.nZero : 0) : sqlite3_value_bytes(m);\n  columnMallocFailure(pStmt); return val;\n}\nSQLITE_API int sqlite3_boxdb_column_bytes16(sqlite3_stmt *pStmt, int i){\n  Mem *m=columnMem(pStmt,i);\n  int val=(boxdbKind(m) || boxdbIsBytea(m)) && !(m->flags & MEM_BoxdbText) ? m->n+((m->flags & MEM_Zero) ? m->u.nZero : 0) : sqlite3_value_bytes16(m);\n  columnMallocFailure(pStmt); return val;\n}\nSQLITE_API const void *sqlite3_column_blob(sqlite3_stmt *pStmt, int i){",
+        "SQLITE_API int sqlite3_boxdb_set_column_type(sqlite3 *db, const char *zSchema, const char *zTable, const char *zColumn, int kind, int precision, int scale){\n  Table *pTab; Index *pIdx; int iCol, idx, changed=0; u8 eCType; char affinity;\n  if( !db || !zTable || !zColumn || kind<=0 || precision<0 || scale<0 || scale>precision || precision>1000 ) return SQLITE_MISUSE;\n  for(idx=0; idx<(int)ArraySize(boxdbTypes); idx++){\n    if( boxdbTypes[idx].kind==kind ) break;\n  }\n  if( idx>=(int)ArraySize(boxdbTypes) ) return SQLITE_MISUSE;\n  eCType=(u8)(7+idx); affinity=boxdbTypes[idx].affinity;\n  sqlite3_mutex_enter(db->mutex);\n  pTab=sqlite3FindTable(db,zTable,zSchema);\n  if( pTab ){\n    iCol=sqlite3ColumnIndex(pTab,zColumn);\n    if( iCol>=0 && iCol<pTab->nCol ){\n      Column *pCol=&pTab->aCol[iCol];\n      if( pCol->eCType!=eCType || pCol->affinity!=affinity || pCol->boxdbPrecision!=(u16)precision || pCol->boxdbScale!=(u16)scale ){\n        pCol->eCType=eCType;\n        pCol->affinity=affinity;\n        pCol->szEst=1;\n        pCol->colFlags&=~COLFLAG_SORTERREF;\n        pCol->boxdbPrecision=(u16)precision;\n        pCol->boxdbScale=(u16)scale;\n        sqlite3DbFree(db,pTab->zColAff);\n        pTab->zColAff=0;\n        for(pIdx=pTab->pIndex; pIdx; pIdx=pIdx->pNext){\n          sqlite3DbFree(db,pIdx->zColAff);\n          pIdx->zColAff=0;\n        }\n        sqlite3ExpirePreparedStatements(db,0);\n        changed=1;\n      }\n    }\n  }\n  sqlite3_mutex_leave(db->mutex);\n  return changed ? SQLITE_ROW : SQLITE_OK;\n}\nSQLITE_API const void *sqlite3_boxdb_value_blob(sqlite3_value *pVal){\n  Mem *m=(Mem*)pVal;\n  if( boxdbKind(m) || boxdbIsBytea(m) ){\n    if( (m->flags & MEM_Zero) && sqlite3VdbeMemExpandBlob(m) ) return 0;\n    m->flags &= ~MEM_BoxdbText; return m->z;\n  }\n  return sqlite3_value_blob(pVal);\n}\nSQLITE_API int sqlite3_boxdb_value_bytes(sqlite3_value *pVal){\n  Mem *m=(Mem*)pVal;\n  return (boxdbKind(m) || boxdbIsBytea(m)) && !(m->flags & MEM_BoxdbText) ? m->n+((m->flags & MEM_Zero) ? m->u.nZero : 0) : sqlite3_value_bytes(pVal);\n}\nSQLITE_API const void *sqlite3_boxdb_column_blob(sqlite3_stmt *pStmt, int i){\n  Mem *m=columnMem(pStmt,i); const void *val;\n  if( boxdbKind(m) || boxdbIsBytea(m) ){\n    if( (m->flags & MEM_Zero) && sqlite3VdbeMemExpandBlob(m) ) val=0;\n    else { m->flags &= ~MEM_BoxdbText; val=m->z; }\n  }else val=sqlite3_value_blob(m);\n  columnMallocFailure(pStmt); return val;\n}\nSQLITE_API int sqlite3_boxdb_column_bytes(sqlite3_stmt *pStmt, int i){\n  Mem *m=columnMem(pStmt,i);\n  int val=(boxdbKind(m) || boxdbIsBytea(m)) && !(m->flags & MEM_BoxdbText) ? m->n+((m->flags & MEM_Zero) ? m->u.nZero : 0) : sqlite3_value_bytes(m);\n  columnMallocFailure(pStmt); return val;\n}\nSQLITE_API int sqlite3_boxdb_column_bytes16(sqlite3_stmt *pStmt, int i){\n  Mem *m=columnMem(pStmt,i);\n  int val=(boxdbKind(m) || boxdbIsBytea(m)) && !(m->flags & MEM_BoxdbText) ? m->n+((m->flags & MEM_Zero) ? m->u.nZero : 0) : sqlite3_value_bytes16(m);\n  columnMallocFailure(pStmt); return val;\n}\nSQLITE_API const void *sqlite3_column_blob(sqlite3_stmt *pStmt, int i){",
     );
     replace(
         "  pMem->flags = MEM_Blob|MEM_Zero;\n  pMem->n = 0;\n  if( n<0 ) n = 0;\n  pMem->u.nZero = n;\n  pMem->enc = SQLITE_UTF8;\n  pMem->z = 0;",
@@ -442,8 +465,12 @@ pub fn source(out_dir: &str) -> PathBuf {
         "    const Mem *p = &aMem[i];\n    if( boxdbNativeKind(p) ){\n      h+=boxdb_native_hash(boxdbNativeKind(p),p->z+1,p->n-1);\n    }else if( boxdbIsDecimal(p) ){\n      h+=boxdbDecimalInt(p);\n    }else if( p->flags & (MEM_Int|MEM_IntReal) ){",
     );
     replace(
+        "    if( pDestCol->affinity!=pSrcCol->affinity ){",
+        "    if( pDestCol->affinity!=pSrcCol->affinity && !((db->mDbFlags & DBFLAG_Vacuum)!=0 && (pSrcCol->affinity==SQLITE_AFF_DECIMAL || boxdbNativeAffinityKind(pSrcCol->affinity))) ){",
+    );
+    replace(
         "  static FuncDef aBuiltinFunc[] = {",
-        "  static FuncDef aBuiltinFunc[] = {\n    FUNCTION(__boxdb_decimal_valid,3,0,0,boxdbDecimalValidFunc),\n    FUNCTION(extract,2,1,0,boxdbTemporalFunction),\n    FUNCTION(make_interval,-1,2,0,boxdbTemporalFunction),\n    FUNCTION(age,2,3,0,boxdbTemporalFunction),\n    VFUNCTION(age,1,5,0,boxdbTemporalFunction),\n    FUNCTION(date_trunc,2,4,0,boxdbTemporalFunction),",
+        "  static FuncDef aBuiltinFunc[] = {\n    FUNCTION(extract,2,1,0,boxdbTemporalFunction),\n    FUNCTION(make_interval,-1,2,0,boxdbTemporalFunction),\n    FUNCTION(age,2,3,0,boxdbTemporalFunction),\n    VFUNCTION(age,1,5,0,boxdbTemporalFunction),\n    FUNCTION(date_trunc,2,4,0,boxdbTemporalFunction),",
     );
     replace(
         "  iA = sqlite3VdbeIntValue(pIn2);\n  iB = sqlite3VdbeIntValue(pIn1);",

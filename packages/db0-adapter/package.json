@@ -39,7 +39,7 @@
     "prepublishOnly": "node -e \"throw new Error('Publish verified archives with just publish-npm')\"",
     "build": "tsc -p tsconfig.build.json",
     "check": "tsc --noEmit && oxlint src test && oxfmt --check src test package.json tsconfig.json tsconfig.build.json",
-    "test": "vitest run"
+    "test": "python3 ../../tools/run_tests.py vitest -- vitest run"
   },
   "devDependencies": {
     "@boxdb/client": "workspace:*",

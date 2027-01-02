@@ -198,6 +198,7 @@ impl Database {
         let objects: Vec<(String, String, String)> = source.prepare("SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name")?
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
         let mut recovered_rows = 0;
+        let mut tables = vec![];
         for (kind, table, sql) in &objects {
             if kind != "table" {
                 continue;
@@ -213,6 +214,18 @@ impl Database {
                 );
             }
             transaction.execute_batch(sql)?;
+            tables.push(table.as_str());
+        }
+        // Copy BoxDB metadata tables before user tables so native column types
+        // are active while copying rows and rebuilding indexes.
+        tables.sort_by_key(|table| !table.starts_with("__boxdb_"));
+        let mut applied_native = false;
+        for table in tables {
+            if !applied_native && !table.starts_with("__boxdb_") {
+                let types = schema::load(&transaction)?;
+                schema::apply_native_types(&transaction, &types)?;
+                applied_native = true;
+            }
             let columns: Vec<String> = source
                 .prepare("SELECT name FROM pragma_table_xinfo(?1) WHERE hidden=0 ORDER BY cid")?
                 .query_map([table], |row| row.get(0))?

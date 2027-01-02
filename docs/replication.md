@@ -41,10 +41,19 @@ files and retention. See [how Litestream works](https://litestream.io/how-it-wor
 ## Verify locally
 
 ```sh
-cargo test --locked --test litestream -- --ignored --nocapture
+just compat-test
 ```
 
-The test uses the installed original Litestream, a temporary file replica, and
-a live BoxDB writer. It replicates two batches, restores a new SQLite file, and
-checks typed results and validation after recovery. Local file replication was
-verified with Litestream 0.5.17; live cloud storage is not tested by this suite.
+Or run the Litestream integration test directly:
+
+```sh
+cargo test --locked --test litestream -- --nocapture
+```
+
+The test runs the installed original Litestream continuously against a temporary
+file replica while a live BoxDB connection writes, alters, and updates typed
+rows. It restores a new SQLite file with `litestream restore -integrity-check full`,
+runs `Database::check_file` in full mode, and verifies typed reads, indexed
+lookups, and write validation after recovery. CI pins and verifies Litestream
+0.5.21 alongside unmodified `sqlite3`; live cloud storage is not tested by this
+suite.

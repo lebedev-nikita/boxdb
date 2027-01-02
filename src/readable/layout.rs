@@ -399,7 +399,9 @@ impl Layouts {
             Layout::load(db, table, &schema::Types::new())?
         } else {
             if self.types.is_none() {
-                self.types = Some(schema::load(db)?);
+                let types = schema::load(db)?;
+                schema::apply_native_types(db, &types)?;
+                self.types = Some(types);
             }
             Layout::load(db, table, self.types.as_ref().unwrap())?
         });

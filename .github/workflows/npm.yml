@@ -4,9 +4,9 @@ on:
   push:
     tags: ["v*"]
     branches: ["**"]
-    paths: ["packages/**", "scripts/npm/**", "src/**", "vendor/**", "build.rs", "Cargo.toml", "Cargo.lock", "package.json", "bun.lock", ".github/workflows/npm.yml"]
+    paths: ["packages/**", "scripts/npm/**", "tools/run_tests.py", "src/**", "vendor/**", "tests/stock_sqlite.rs", "tests/litestream.rs", "build.rs", "Cargo.toml", "Cargo.lock", "package.json", "bun.lock", ".github/workflows/npm.yml", ".github/workflows/sqlite-litestream-compat.yml", ".github/actions/install-compat-tools/**"]
   pull_request:
-    paths: ["packages/**", "scripts/npm/**", "src/**", "vendor/**", "build.rs", "Cargo.toml", "Cargo.lock", "package.json", "bun.lock", ".github/workflows/npm.yml"]
+    paths: ["packages/**", "scripts/npm/**", "tools/run_tests.py", "src/**", "vendor/**", "tests/stock_sqlite.rs", "tests/litestream.rs", "build.rs", "Cargo.toml", "Cargo.lock", "package.json", "bun.lock", ".github/workflows/npm.yml", ".github/workflows/sqlite-litestream-compat.yml", ".github/actions/install-compat-tools/**"]
   workflow_dispatch:
     inputs:
       publish:
@@ -18,6 +18,9 @@ permissions:
   contents: read
 
 jobs:
+  compat:
+    uses: ./.github/workflows/sqlite-litestream-compat.yml
+
   native:
     strategy:
       fail-fast: false
@@ -57,7 +60,7 @@ jobs:
           if-no-files-found: error
 
   assemble:
-    needs: native
+    needs: [native, compat]
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:

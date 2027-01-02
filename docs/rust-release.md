@@ -45,10 +45,13 @@ to publish these three packages. Keep credentials outside this repository.
 just publish-cargo
 ```
 
-Cargo verifies and publishes the engine, wrapper and public crate in dependency
-order. A release requires a clean Git checkout. If only part of the release is
-published, inspect the existing versions and publish only the remaining crates
-with `cargo publish --locked -p PACKAGE`.
+`just publish-cargo` runs `just compat-test` first (unmodified `sqlite3` schema
+compatibility and real Litestream replication/restore) and fails closed if either
+tool is missing or either test fails. Cargo then verifies and publishes the
+engine, wrapper and public crate in dependency order. A release requires a clean
+Git checkout. If only part of the release is published, inspect the existing
+versions and publish only the remaining crates with
+`cargo publish --locked -p PACKAGE`.
 
 Finally, verify installation from a separate project with `cargo add boxdb` and
 run `cargo install boxdb --locked` in a temporary installation root to check the

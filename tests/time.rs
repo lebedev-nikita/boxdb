@@ -176,7 +176,7 @@ fn time_survives_storage_conversion_arrays_and_schema_changes() {
             ],
         )
         .unwrap();
-        db.execute("ALTER TABLE schedule ADD COLUMN closing TIME DEFAULT '17:00:00'; CREATE TABLE copied AS SELECT at FROM schedule; CREATE TABLE source(id INT64); CREATE TRIGGER fill AFTER INSERT ON source BEGIN INSERT INTO schedule(id,at) VALUES(NEW.id,'06:00:00'); END; INSERT INTO source VALUES(3)").unwrap();
+        db.execute("ALTER TABLE schedule ADD COLUMN closing TIME DEFAULT '17:00:00'; CREATE TABLE copied AS SELECT at FROM schedule; CREATE TABLE any_times(v ANY); INSERT INTO any_times SELECT at FROM schedule; CREATE TABLE source(id INT64); CREATE TRIGGER fill AFTER INSERT ON source BEGIN INSERT INTO schedule(id,at) VALUES(NEW.id,'06:00:00'); END; INSERT INTO source VALUES(3)").unwrap();
         let expected = vec![
             vec![
                 Value::Time("08:30:00.000000".into()),

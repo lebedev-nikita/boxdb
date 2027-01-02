@@ -22,18 +22,36 @@ fn go(root: &Path, path: &Path, phase: &str, migrations: &Path) {
         .current_dir(root.join("packages/go"))
         .args([
             "test",
+            "-json",
             "-run",
             "^TestCrossLanguageNativeTypes$",
             "-count=1",
-            "-v",
             ".",
         ])
         .env("BOXDB_CLIENT_TYPES_DB", path)
         .env("BOXDB_CLIENT_TYPES_MIGRATIONS", migrations)
         .env("BOXDB_CLIENT_TYPES_PHASE", phase));
+    let mut passed = false;
+    let mut skipped = Vec::new();
+    for line in output.lines().filter(|line| !line.trim().is_empty()) {
+        let event: serde_json::Value =
+            serde_json::from_str(line).unwrap_or_else(|error| panic!("{error}: {line}\n{output}"));
+        let action = event.get("Action").and_then(serde_json::Value::as_str);
+        let test = event.get("Test").and_then(serde_json::Value::as_str);
+        if action == Some("pass") && test == Some("TestCrossLanguageNativeTypes") {
+            passed = true;
+        }
+        if action == Some("skip") {
+            skipped.push(test.unwrap_or("<package>").to_string());
+        }
+    }
     assert!(
-        output.contains("--- PASS: TestCrossLanguageNativeTypes"),
-        "{output}"
+        skipped.is_empty(),
+        "Go client-types test skipped unexpectedly: {skipped:?}\n{output}"
+    );
+    assert!(
+        passed,
+        "Go TestCrossLanguageNativeTypes did not pass:\n{output}"
     );
 }
 

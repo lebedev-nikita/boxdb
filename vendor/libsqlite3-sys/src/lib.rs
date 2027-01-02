@@ -49,6 +49,16 @@ unsafe extern "C" {
     /// The storage cell of a value, including the type tag of native values.
     pub fn sqlite3_boxdb_value_blob(value: *mut sqlite3_value) -> *const core::ffi::c_void;
     pub fn sqlite3_boxdb_value_bytes(value: *mut sqlite3_value) -> i32;
+    /// Apply BoxDB native column type metadata to an in-memory SQLite Table column.
+    pub fn sqlite3_boxdb_set_column_type(
+        db: *mut sqlite3,
+        schema: *const core::ffi::c_char,
+        table: *const core::ffi::c_char,
+        column: *const core::ffi::c_char,
+        kind: i32,
+        precision: i32,
+        scale: i32,
+    ) -> i32;
 }
 
 impl Default for sqlite3_vtab {
